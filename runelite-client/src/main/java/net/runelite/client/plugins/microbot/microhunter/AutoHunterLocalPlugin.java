@@ -43,7 +43,7 @@ import java.util.Map;
 )
 @Slf4j
 public class AutoHunterLocalPlugin extends Plugin {
-    public static final String version = "1.1.1";
+    public static final String version = "1.1.2";
     @Inject
     private AutoHunterConfig config;
 

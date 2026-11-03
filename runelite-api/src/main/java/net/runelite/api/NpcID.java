@@ -2988,6 +2988,7 @@ public final class NpcID
 	public static final int HARRY = 3213;
 	public static final int CASSIE = 3214;
 	public static final int FRINCOS = 3215;
+	public static final int BANKER_TUTOR = 3227;
 	public static final int ELLIS = 3231;
 	public static final int WIZARD_JALARAST = 3232;
 	public static final int LEECH = 3233;

@@ -142,7 +142,23 @@ public class AutoChinScript extends Script {
                     return;
                 }
             }
-            int activeTrapCount = HunterPlugin.getTraps().size();
+            Set<WorldPoint> loadedBoxLocations = Microbot.getRs2TileObjectCache().query()
+                    .fromWorldView()
+                    .where(object -> object.getId() == ObjectID.BOX_TRAP
+                            || object.getId() == ObjectID.BOX_TRAP_9385
+                            || object.getId() == ObjectID.BOX_TRAP_9380
+                            || object.getId() == ObjectID.SHAKING_BOX_9384
+                            || object.getId() == ObjectID.SHAKING_BOX_9383
+                            || object.getId() == ObjectID.SHAKING_BOX_9382
+                            || object.getId() == ObjectID.SHAKING_BOX)
+                    .toListOnClientThread().stream()
+                    .map(Rs2TileObjectModel::getWorldLocation)
+                    .collect(Collectors.toSet());
+            Map<WorldPoint, HunterTrap> activeTraps = Microbot.getClientThread()
+                    .runOnClientThreadOptional(() -> new HashMap<>(HunterPlugin.getTraps()))
+                    .orElseGet(HashMap::new);
+            activeTraps.keySet().retainAll(loadedBoxLocations);
+            int activeTrapCount = activeTraps.size();
             if (activeTrapCount==0&&Rs2Inventory.contains("tuft",false)){
                 Rs2Walker.walkTo(new WorldPoint(1559,9452,0));
                 Rs2Npc.interact("Guild Hunter Aco (Expert)","Rumour");
@@ -230,7 +246,7 @@ public class AutoChinScript extends Script {
 //            }
 
             List<Map.Entry<WorldPoint, HunterTrap>> sortedTraps =
-                    HunterPlugin.traplist.entrySet().stream()
+                    activeTraps.entrySet().stream()
 
                             .filter(entry -> {
                                 HunterTrap.State state = entry.getValue().getState();
@@ -272,14 +288,18 @@ public class AutoChinScript extends Script {
                         return;
                     }
                 }
-
-                rs2TileObjectCache.query()
+                System.out.println(sortedTraps.size());
+                Rs2TileObjectModel trapObject = rs2TileObjectCache.query()
                         .fromWorldView()
                         .where(x -> x.getWorldLocation().equals(foundTrap.getWorldLocation())
                                 && x.getName() != null
                                 && x.getName().toLowerCase().contains("box"))
-                        .nearestOnClientThread()
-                        .click(action);
+                        .nearestOnClientThread();
+                if (trapObject!=null)System.out.println("buh");
+                if (trapObject == null || !trapObject.click(action)) {
+
+                    return;
+                }
 
                 sleep(1200);
                 Rs2Player.waitForAnimation();
@@ -297,15 +317,17 @@ public class AutoChinScript extends Script {
                                         || (trap.getState() == HunterTrap.State.OPEN
                                         && Rs2Inventory.contains("tuft", false)))
                         .findFirst()
-                        .ifPresent(nextTrap ->
-                                rs2TileObjectCache.query()
+                        .ifPresent(nextTrap -> {
+                                Rs2TileObjectModel nextTrapObject = rs2TileObjectCache.query()
                                         .fromWorldView()
                                         .where(x -> x.getWorldLocation().equals(nextTrap.getWorldLocation())
                                                 && x.getName() != null
                                                 && x.getName().toLowerCase().contains("box"))
-                                        .nearestOnClientThread()
-                                        .hover()
-                        );
+                                        .nearestOnClientThread();
+                                if (nextTrapObject != null) {
+                                    nextTrapObject.hover();
+                                }
+                        });
                 sleepUntil(() -> {
                     HunterTrap trap = HunterPlugin.traplist.get(currentTrapEntry.getKey());
                     return trap != null && trap.getObjectId() == 9380;
