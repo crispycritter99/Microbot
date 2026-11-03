@@ -325,6 +325,9 @@ public class Rs2Walker {
             new WorldPoint(3267, 3228, 0),
             new WorldPoint(3268, 3227, 0),
             new WorldPoint(3268, 3228, 0));
+    static final Set<Integer> GUIDOR_GATE_OBJECT_IDS = Set.of(
+            ObjectID.GUIDORGATELCLOSED,
+            ObjectID.GUIDORGATERCLOSED);
 
     /**
      * Max Chebyshev "radius" for Quetzal / near-destination checks — guards use {@code distanceTo2D &lt; OFFSET}.
@@ -352,6 +355,7 @@ public class Rs2Walker {
     static final int POST_HANDLE_OBJECT_LANDING_WAIT_MS = 5_000;
     static final int POST_HANDLE_OBJECT_FAILED_SETTLE_MS = 800;
     static final int AL_KHARID_TOLL_INTERACTION_START_WAIT_MS = 2_500;
+    static final int GUIDOR_GATE_SEARCH_WAIT_MS = 12_000;
 
     /** Teleport “already near destination” skip in path loop — same semantics as prior {@code distanceTo2D &lt; 3}. */
     static final int TELEPORT_NEAR_SKIP_CHEBYSHEV = 3;
@@ -1188,6 +1192,10 @@ public class Rs2Walker {
      * on {@link java.util.concurrent.locks.ReentrantLock#lockInterruptibly()} for the full teleport timeout.
      * <p>No-op release path when the current thread does not hold the lock (e.g. calibration daemon).
      */
+    public static boolean isWalkingOnCurrentThread() {
+        return walkerLock.isHeldByCurrentThread();
+    }
+
     public static void runWithWalkerLockReleased(Runnable action)
     {
         if (action == null)
@@ -2109,25 +2117,7 @@ public class Rs2Walker {
                 }
             }
 
-            // entering desert warning
-            if (Rs2Widget.isWidgetVisible(565, 20) && Rs2Widget.clickWidget(565, 20)) {
-                sleepUntil(() -> {
-                    Widget checkBoxWidget = Rs2Widget.getWidget(565, 20);
-                    if (checkBoxWidget == null) return false;
-                    return checkBoxWidget.getSpriteId() != 941;
-                });
-                Rs2Widget.clickWidget(565, 17);
-            }
-
-            // entering down ladder strong hold of security
-            if (Rs2Widget.isWidgetVisible(579, 20) && Rs2Widget.clickWidget(579, 20)) {
-                sleepUntil(() -> {
-                    Widget checkBoxWidget = Rs2Widget.getWidget(579, 20);
-                    if (checkBoxWidget == null) return false;
-                    return checkBoxWidget.getSpriteId() != 941;
-                });
-                Rs2Widget.clickWidget(579, 17);
-            }
+            acceptCwsWarning();
 
 
             if (Rs2Widget.enterWilderness()) {
@@ -3076,7 +3066,7 @@ public class Rs2Walker {
                         }, 1200);
                         WorldPoint afterClickWait = Rs2Player.getWorldLocation();
                         boolean routeRetryClicked = false;
-                        if (afterClickWait != null && afterClickWait.equals(before) && !Rs2Player.isMoving()) {
+                        if (routeClickStillUnanswered(target, before)) {
                             WorldPoint routeRetryTarget = clickMiniMapOrFallback(rawPath, b, before,
                                     MINIMAP_REACH_EUCLIDEAN - 1, false, rawAnchorIndex);
                             if (routeRetryTarget != null) {
@@ -3890,6 +3880,15 @@ public class Rs2Walker {
         routeState.idleNudgeLastObservedLocation = playerLoc;
         routeState.stuckCount = 0;
         return true;
+    }
+
+    static boolean routeClickStillUnanswered(WorldPoint cancelGoal, WorldPoint before) {
+        if (before == null || !before.equals(Rs2Player.getWorldLocation()) || Rs2Player.isMoving()) {
+            return false;
+        }
+        waitForMovementStartAfterRecovery(cancelGoal, before, null, null, -1);
+        return !isWalkCancelled(cancelGoal)
+                && before.equals(Rs2Player.getWorldLocation()) && !Rs2Player.isMoving();
     }
 
     static boolean canFinishRouteEarly(WorldPoint playerLoc, WorldPoint target,
@@ -8153,6 +8152,30 @@ public class Rs2Walker {
             Microbot.doInvoke(closeEntry, closeButtonBounds != null && Rs2UiHelper.isRectangleWithinCanvas(closeButtonBounds) ? closeButtonBounds : Rs2UiHelper.getDefaultRectangle());
         }
         return sleepUntil(() -> !Rs2Widget.isWidgetVisible(InterfaceID.Worldmap.CLOSE), 3000);
+    }
+
+    private static final int[] CWS_WARNING_GROUPS = {InterfaceID.CWS_WARNING_10, InterfaceID.CWS_WARNING_4};
+
+    static boolean isCwsWarningVisible() {
+        for (int group : CWS_WARNING_GROUPS) {
+            if (Rs2Widget.isWidgetVisible(group, 20)) return true;
+        }
+        return false;
+    }
+
+    static boolean acceptCwsWarning() {
+        for (int group : CWS_WARNING_GROUPS) {
+            if (!Rs2Widget.isWidgetVisible(group, 20) || !Rs2Widget.clickWidget(group, 20)) continue;
+            sleepUntil(() -> {
+                Widget checkBoxWidget = Rs2Widget.getWidget(group, 20);
+                if (checkBoxWidget == null) return false;
+                return Microbot.getClientThread().runOnClientThreadOptional(() -> checkBoxWidget.getSpriteId() != 941)
+                        .orElse(false);
+            });
+            Rs2Widget.clickWidget(group, 17);
+            return sleepUntil(() -> !Rs2Widget.isWidgetVisible(group, 20), 3000);
+        }
+        return false;
     }
 
 

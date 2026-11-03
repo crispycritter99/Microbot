@@ -473,26 +473,25 @@ public class Rs2TileObjectModel implements TileObject, IEntity {
             return true;
         }
         if (CantReachTargetRecovery.retryExhausted(
-                Microbot.cantReachTargetRetries, Rs2Random.between(3, 5))) {
+                CantReachTargetRecovery.retries(), Rs2Random.between(3, 5))) {
             int retries = CantReachTargetRecovery.giveUp();
             Microbot.pauseAllScripts.compareAndSet(false, true);
             Microbot.showMessage("Your bot tried to interact with an object for "
                     + retries + " times but failed. Please take a look at what is happening.");
             return false;
         }
-        WorldPoint objectLocation = getRuneLiteWorldLocation();
+        WorldPoint objectLocation = CantReachTargetRecovery.templateLocation(getRuneLiteWorldLocation());
         if (objectLocation == null) {
             return false;
         }
-        Microbot.cantReachTargetRetries++;
+        int attempt = CantReachTargetRecovery.countAttempt();
         Microbot.log("[Interact] can't-reach recovery: walking to object " + getId()
-                + " at " + objectLocation + " (attempt " + Microbot.cantReachTargetRetries + ")");
+                + " at " + objectLocation + " (attempt " + attempt + ")");
         if (!CantReachTargetRecovery.walkTo(objectLocation, 2)) {
             return false;
         }
         Microbot.pauseAllScripts.compareAndSet(true, false);
-        Microbot.cantReachTarget = false;
-        Microbot.cantReachTargetRetries = 0;
+        CantReachTargetRecovery.reset();
         return true;
     }
 
@@ -635,7 +634,7 @@ public class Rs2TileObjectModel implements TileObject, IEntity {
             }
             if (distance > MAX_INTERACT_DISTANCE) {
                 Microbot.log("Object with id " + getId() + " is not close enough to interact with. Walking to the object....");
-                Rs2Walker.walkTo(getRuneLiteWorldLocation());
+                Rs2Walker.walkTo(CantReachTargetRecovery.templateLocation(getRuneLiteWorldLocation()));
                 return false;
             }
 
@@ -686,10 +685,34 @@ public class Rs2TileObjectModel implements TileObject, IEntity {
                 menuAction = MenuAction.GAME_OBJECT_FIFTH_OPTION;
             }
 
+            boolean turned = false;
             if (!Rs2Camera.isTileOnScreen(getLocalLocation())) {
                 Rs2Camera.turnTo(tileObject);
+                turned = true;
             }
 
+            Rectangle clickArea = clearClickArea();
+            if (clickArea == null && !turned) {
+                Rs2Camera.turnTo(tileObject, COVERED_TURN_MAX_ANGLE);
+                clickArea = clearClickArea();
+            }
+            if (clickArea == null) {
+                String name = coveredObjectName(objName);
+                boolean warn = shouldWarnCovered(getId(), System.currentTimeMillis());
+                boolean walked = false;
+                if (distance > COVERED_WALK_DISTANCE && !Rs2Walker.isWalkingOnCurrentThread()) {
+                    if (warn) {
+                        Microbot.log(name + " is behind the chatbox or side panel - walking closer so it can be clicked.");
+                    }
+                    CantReachTargetRecovery.walkTo(CantReachTargetRecovery.templateLocation(getRuneLiteWorldLocation()), COVERED_WALK_DISTANCE);
+                    walked = true;
+                    clickArea = clearClickArea();
+                }
+                if (clickArea == null) {
+                    warnCoveredByInterface(name, walked, warn);
+                    return false;
+                }
+            }
 
             Microbot.doInvoke(new NewMenuEntry()
                             .param0(param0)
@@ -702,7 +725,7 @@ public class Rs2TileObjectModel implements TileObject, IEntity {
                             .setWorldViewId(worldView.getId())
                             .gameObject(tileObject)
                     ,
-                    Rs2UiHelper.getObjectClickbox(tileObject));
+                    clickArea);
 // MenuEntryImpl(getOption=Use, getTarget=Barrier, getIdentifier=43700, getType=GAME_OBJECT_THIRD_OPTION, getParam0=53, getParam1=51, getItemId=-1, isForceLeftClick=true, getWorldViewId=-1, isDeprioritized=false)
             //Rs2Reflection.invokeMenu(param0, param1, menuAction.getId(), object.getId(),-1, "", "", -1, -1);
 
@@ -712,6 +735,51 @@ public class Rs2TileObjectModel implements TileObject, IEntity {
         }
 
         return true;
+    }
+
+    private Rectangle clearClickArea() {
+        Rectangle clickbox = Rs2UiHelper.getObjectClickbox(tileObject);
+        if (Rs2UiHelper.isFallbackRectangle(clickbox)) {
+            return clickbox;
+        }
+        return Rs2UiHelper.clearOfInterfaces(clickbox, Rs2UiHelper.sceneViewportBounds(),
+                Rs2UiHelper.visibleSceneOverlayBounds());
+    }
+
+    static final int COVERED_TURN_MAX_ANGLE = 5;
+    static final int COVERED_WALK_DISTANCE = 2;
+    static final long COVERED_WARN_INTERVAL_MS = 10_000;
+    private static int lastCoveredWarnId = -1;
+    private static long lastCoveredWarnAt;
+
+    static synchronized boolean shouldWarnCovered(int objectId, long now) {
+        if (objectId == lastCoveredWarnId && now - lastCoveredWarnAt < COVERED_WARN_INTERVAL_MS) {
+            return false;
+        }
+        lastCoveredWarnId = objectId;
+        lastCoveredWarnAt = now;
+        return true;
+    }
+
+    private String coveredObjectName(String objName) {
+        String name = objName == null || objName.isEmpty() ? getName() : Rs2UiHelper.stripColTags(objName);
+        if (name == null || name.isEmpty() || "null".equalsIgnoreCase(name)) {
+            name = "object " + getId();
+        }
+        return name;
+    }
+
+    private void warnCoveredByInterface(String name, boolean walked, boolean warn) {
+        String message = walked
+                ? "Can't click {} - it is still behind the chatbox, side panel or minimap after turning the camera and walking closer."
+                        + " If this keeps happening, zoom out or drag the camera so it is in the middle of the screen."
+                : "Can't click {} - it is behind the chatbox, side panel or minimap even after turning the camera."
+                        + " If this keeps happening, zoom out or move the camera so it is in view.";
+        if (warn) {
+            log.warn(message, name);
+        } else {
+            log.debug(message, name);
+        }
     }
 
 }

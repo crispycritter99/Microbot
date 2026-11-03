@@ -949,24 +949,60 @@ public class Microbot {
      */
     public static void openPopUp(String title, String description) {
         getClientThread().invoke(() -> {
-            // Open a modal interface with the specified widget ID and modal mode
-            WidgetNode widgetNode = getClient().openInterface((161 << 16) | 13, 660, WidgetModalMode.MODAL_CLICKTHROUGH);
+            Client c = getClient();
+            if (c.getGameState() != GameState.LOGGED_IN) {
+                return;
+            }
+            int container = popUpContainer(c.getTopLevelInterfaceId());
+            if (container == -1 || c.getWidget(container) == null) {
+                return;
+            }
+
+            WidgetNode widgetNode;
+            try {
+                widgetNode = c.openInterface(container, InterfaceID.NOTIFICATION_DISPLAY, WidgetModalMode.MODAL_CLICKTHROUGH);
+            } catch (IllegalStateException ex) {
+                log.debug("Unable to open pop-up on component {}", container, ex);
+                return;
+            }
 
             // Run a client script to populate the interface with the title and description
             getClient().runScript(3343, title, description, -1);
 
             // Schedule a task to check the widget's state and close the interface if necessary
             getClientThread().invokeLater(() -> {
-                Widget w = getClient().getWidget(InterfaceID.NOTIFICATION_DISPLAY, 1);
+                Client client = getClient();
+                if (client.getComponentTable().get(container) != widgetNode) {
+                    return true;
+                }
+
+                Widget w = client.getWidget(InterfaceID.NOTIFICATION_DISPLAY, 1);
                 if (w == null || w.getWidth() > 0) {
                     return false; // Exit if the widget is null or already displayed
                 }
 
                 // Close the interface if the widget is valid
-                getClient().closeInterface(widgetNode, true);
+                try {
+                    client.closeInterface(widgetNode, true);
+                } catch (IllegalArgumentException ex) {
+                    log.debug("Pop-up on component {} was already closed", container, ex);
+                }
                 return true;
             });
         });
+    }
+
+    static int popUpContainer(int topLevelInterfaceId) {
+        switch (topLevelInterfaceId) {
+            case InterfaceID.TOPLEVEL:
+                return InterfaceID.Toplevel.NOTIFICATIONS;
+            case InterfaceID.TOPLEVEL_OSRS_STRETCH:
+                return InterfaceID.ToplevelOsrsStretch.NOTIFICATIONS;
+            case InterfaceID.TOPLEVEL_PRE_EOC:
+                return InterfaceID.ToplevelPreEoc.NOTIFICATIONS;
+            default:
+                return -1;
+        }
     }
 
     public static boolean isPluginEnabled(Plugin plugin) {

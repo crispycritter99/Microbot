@@ -93,7 +93,7 @@ When you know the *intent* (consume, equip, drop) but not the verb the game uses
 
 **Why this matters:** Inventory setups and scripts often store `ItemID` constants; Jagex renumbers or the bank holds the noted variant while the preset uses the unnoted id (or vice versa). Without fallback you get false “not in bank”.
 
-**Pattern to follow:** Prefer fuzzy or name-based setup rows when ids are unstable; enable DEBUG to see `[Rs2Bank] bank id drift` when a fallback row differs from the requested id.
+**Pattern to follow:** Prefer fuzzy or name-based setup rows when ids are unstable; enable DEBUG to see `[Rs2Bank] bank id drift` when a fallback row differs from the requested id. For a noted, non-fuzzy setup row, check and withdraw by the noted id (with withdraw-as-note on), not by name: the bank only holds the unnoted stack, which the id lookup finds through the linked id, while a name lookup with `exact=false` takes the shortest-named bank item whose name contains the text and has enough (40 Bones next to 300 Big bones gives you Big bones).
 
 **Where this applies:** `Rs2Bank.findBankStackRowForSavedId`, `resolveBankStackForSavedId`, id overloads of `hasBankItem` / `count` / `withdraw*`.
 
@@ -241,9 +241,9 @@ try {
 
 **Where this applies:** `Rs2Walker.walkWithBankingState` and any bank or inventory workflow that verifies a quantity of stackable items.
 
-## 14. Address chatbox and Grand Exchange widgets through gameval, and read the offer price from its long varp
+## 14. Address chatbox and Grand Exchange widgets through gameval, and read the offer price from varp 5753 whichever type it is stored as
 
-Chatbox (group 162) child indices shift when Jagex adds a component; RuneLite regenerates `net.runelite.api.gameval.InterfaceID` each update, but raw `(162, n)` pairs stay stale. The Grand Exchange offer price is no longer a varbit: varbit 4398 was removed on 30 Sep 2026 and the in-progress price now lives in long varp 5753, read with `client.getVarpLongValue`.
+Chatbox (group 162) child indices shift when Jagex adds a component; RuneLite regenerates `net.runelite.api.gameval.InterfaceID` each update, but raw `(162, n)` pairs stay stale. The Grand Exchange offer price is no longer a varbit: varbit 4398 was removed on 30 Sep 2026 and the in-progress price now lives in varp 5753. Some sessions store it as a long and others as an int, and each getter throws `IllegalArgumentException` ("varp 5753 is an int" / "is a long") for the other type, so read it with `getVarpLongValue` and fall back to `getVarpValue` on that exception.
 
 **Why this matters:** After the 30 Sep 2026 update, `MES_LAYER_SCROLLCONTENTS` moved from 162:52 to 162:53. The buy flow waited 5 s on 162:52 for the search prompt every time, `getVarbitValue(4398)` threw `IndexOutOfBoundsException` on every price check and printed the stack trace in chat, and buy/sell returned success before the offer was placed because they waited on the details panel (465:15) instead of the setup panel (465:26).
 
@@ -257,7 +257,13 @@ Microbot.getVarbitValue(4398);
 // Right
 Rs2Widget.sleepUntilHasWidgetText("Start typing", InterfaceID.CHATBOX,
         InterfaceID.Chatbox.MES_LAYER_SCROLLCONTENTS & 0xFFFF, false, 5000);
-Microbot.getClientThread().runOnClientThreadOptional(() -> Microbot.getClient().getVarpLongValue(5753));
+Microbot.getClientThread().runOnClientThreadOptional(() -> {
+    try {
+        return Microbot.getClient().getVarpLongValue(5753);
+    } catch (IllegalArgumentException e) {
+        return (long) Microbot.getClient().getVarpValue(5753);
+    }
+});
 ```
 
 **Where this applies:** `Rs2GrandExchange`, `GrandExchangeWidget`, `Rs2Dialogue`, `Rs2Bank` X-amount prompts, and any helper reading chatbox prompts or GE offer state.
@@ -287,6 +293,30 @@ While a shop, bank, deposit box or Grand Exchange inventory is open or rebuildin
 
 **Defensive check:** Run `Rs2InventoryInvokeMenuTest`.
 
+
+## 18. An Inventory Setup slot is empty when its id is -1
+
+`InventorySetupsItem.itemIsDummy` only recognises a slot that was never touched. Removing an item in the panel, toggling fuzzy, lock or a stack indicator on an empty slot, or updating a setup from the current inventory and equipment (which copies fuzzy, stack and lock settings onto empty slots) leaves an item with id `-1` that keeps those settings, and it is saved that way. Code that reads a setup, in the client or in Hub scripts, must treat any id `-1` row as empty with `InventorySetupsItem.isEmptySlot`; keep `itemIsDummy` for serialization only.
+
+**Why this matters:** An emptied equipment slot made `doesEquipmentMatch` fail forever and sent `loadEquipment` to the bank on every call, and an emptied fuzzy inventory slot (name `""`) matched every item, so loading dragged items into it and `getItemsNotInInventorySetup` reported nothing.
+
+**Defensive check:** Run `InventorySetupMatchingTest`.
+
+## 19. An Rs2ItemModel can have no ItemComposition yet
+
+Models built from cached ids (`createFromCache`, the `(id, quantity, slot)` and `(id, quantity, slot, null)` constructors) start with a null composition and load it lazily. Every composition-backed getter must call `ensureCompositionLoaded()` first and fall back to a neutral value when it is still missing; `getHaPrice()` returns 0 and `isHaProfitable()` returns false in that case.
+
+**Why this matters:** `getHaPrice()` read the composition field directly and threw an NPE for bank and cached items, which also broke `isHaProfitable()` and Hub high-alch scripts.
+
+**Defensive check:** Run `Rs2ItemModelHaPriceTest`.
+
+## 20. The Destroy confirm dialog may never open
+
+After sending Destroy, `Rs2Inventory` waits for the confirm dialog (`584:0`) and clicks `584:1`. The wait returns false without the dialog when it runs on the client thread (where `sleepUntil` is a no-op), times out, the player takes over input, or the item has no destroy prompt, and `Rs2Widget.getWidget(584, 1)` is then null. Return when the wait fails or the widget is missing instead of dereferencing it, log a warning naming the item, and let `Rs2Inventory.interact(item, "Destroy")` return false so the caller can retry or stop instead of assuming the item is gone.
+
+**Why this matters:** `invokeMenu` ignored the wait result and called `getId()` on the missing widget, so the NPE escaped `Rs2Inventory.interact` and crashed the caller's client-thread invoke.
+
+**Defensive check:** Run `Rs2InventoryInvokeMenuTest`.
 
 ## Terminal supply stops need observed logout
 

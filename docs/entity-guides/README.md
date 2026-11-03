@@ -16,6 +16,8 @@ Each guide lists known pitfalls when working with one specific game entity type.
 
 Ground-item pickup: [propagate dispatch failures](items.md#11-propagate-ground-item-dispatch-failures) and [preserve explicit Take](items.md#12-preserve-an-explicit-ground-item-take-when-a-widget-is-selected).
 
+Membership reads as 0 until the server sends it: [world gotcha 3](worlds.md#3-membership-reads-as-0-until-the-server-sends-it).
+
 Run-orb energy, geometry, and pending-click semantics: [movement gotcha 21](movement.md#21-apply-the-shared-energy-policy-before-clicking-the-run-orb).
 
 Scene walk-click render validity and destination confirmation: [movement gotcha 22](movement.md#22-a-scene-walk-click-is-only-valid-on-a-tile-rendered-at-click-time).
@@ -36,12 +38,7 @@ A missing scene tile means no path: [movement gotcha 29](movement.md#29-null-che
 
 Scene walk clicks must not land under the side panel, chatbox or minimap: [movement gotcha 30](movement.md#30-in-resizable-mode-the-viewport-runs-under-the-side-panel-chatbox-and-minimap).
 
-Object submenus: resolve the parent from the composition's action slots, then inspect
-`getOps().getSubOps(parentIndex)`. A fairy ring can expose Favourites at slot 3 even when
-the live parent reports only 3 ops. Preserve the actual child index (including zero)
-in `(objectId & 0xFFFF) | (childIndex << 16)`, using the parent's object menu action.
-Keep the three-argument `Rs2GameObject.clickObject` helper with its walker callers when
-merging updates; `ObjectSubmenuActionTest` covers the captured menu layout.
+Can't-reach recovery walks to the template tile, off the client thread: [movement gotcha 34](movement.md#34-walk-cant-reach-recovery-to-the-template-tile-off-the-client-thread).
 
 ## Format
 
@@ -74,3 +71,5 @@ Each entity guide is a numbered list of gotchas. Each entry follows this structu
 Append a new numbered entry. Do **not** delete or rewrite existing entries unless they are factually wrong — each entry corresponds to a real failure mode and removing it loses the institutional memory of why the rule exists.
 
 Required-supply stops must suppress AutoLogin without blocking the next run: [items gotcha 15](items.md#15-suppress-autologin-only-for-confirmed-terminal-supply-stops).
+
+Minigame teleport dropdown clicks and teleport pricing: [movement gotcha 32](movement.md#32-click-a-dropdown-row-on-the-row-not-with-a-placeholder-rectangle) and [gotcha 33](movement.md#33-price-teleport-hops-the-same-way-in-bank-vs-direct-as-in-the-pathfinder).

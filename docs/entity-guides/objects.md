@@ -23,14 +23,12 @@ Check names against the game cache (or `observe --nearby` in the CLI) before har
 
 **Defensive check:** `Rs2TileObjectModelClickActionTest` covers refusal, first option, colour tags, impostors and the selected-widget path.
 
-## 2. Preserve submenu parent slots and child indices when migrating object clicks
+## 2. A tile on screen does not mean the object is clickable
 
-Use `Rs2TileObjectModel.click(parentAction, childAction)` for object submenus. Resolve the parent from the visible composition's action slots, even when its index exceeds `EntityOps.getNumOps()`, then inspect `getSubOps(parentIndex)`. Preserve child index zero and encode `(objectId & 0xFFFF) | (childIndex << 16)` with the parent's menu opcode. A missing parent or child must return false without clicking the first option.
+`Rs2Camera.isTileOnScreen` accepts a tile when any part of it is in the viewport, and in resizable mode the viewport is the whole canvas, under the chatbox, side panel and minimap. `Rs2TileObjectModel.click` therefore clicks only the part of the clickbox that is inside the viewport and clear of those interfaces (`Rs2UiHelper.clearOfInterfaces` with `visibleSceneOverlayBounds`). When nothing is clear it turns the camera to face the object within 5 degrees once (the default `Rs2Camera.turnTo` accepts 40 degrees, so it often does not move at all), and if the object is still covered and more than 2 tiles away it logs why and walks to within 2 tiles (through `CantReachTargetRecovery.walkTo`, so door clicks on the way do not start their own recovery) and checks again. It never walks when the click comes from inside a walk on the same thread (`Rs2Walker.isWalkingOnCurrentThread`), because a nested walk overwrites the outer walk's target and makes it look cancelled. Only when the object is still covered after that does it return `false` without clicking. Without the walk, a caller such as `Rs2Bank.openBank` that retries every loop never clicks the same covered bank chest. After the NaturalMouse travel, `VirtualMouse.retarget` picks a new point from the same clear area (for objects and actors), so a moving player or camera cannot push the click back onto an interface. A clear area that reaches the canvas top-left corner is moved in by 2 px, because a rectangle at (0,0) or (1,1) is read as the fallback rectangle and clicked at the resting point.
 
-**Why this matters:** fairy-ring Favourites can occupy slot 3 while the live parent reports only three ops. Losing that slot or falling back to a normal click selects the wrong action during transport migration.
+**Why this matters:** the walker clicked the Lumbridge castle stairs and the Edgeville trapdoor at range with a random point in the whole clickbox, which often landed on the chatbox Report button.
 
-**Pattern to follow:** `ring.click("Favourites", destinationCode)`; if it returns false, open Configure instead.
+**Where this applies:** every `Rs2TileObjectModel.click` caller, including `Rs2GameObject` and the walker's route objects. Scene tile clicks use the same interface list through `Rs2WalkerMovement`.
 
-**Where this applies:** `Rs2TileObjectModel`, legacy `Rs2GameObject.clickObject` wrappers and fairy-ring transports.
-
-**Defensive check:** `ObjectSubmenuActionTest` covers index encoding; `Rs2TileObjectModelClickActionTest` checks dispatch, worldview, selected widgets and refusal.
+**Defensive check:** `Rs2UiHelperInterfaceClearanceTest`, `Rs2TileObjectModelInterfaceCoverTest` and `VirtualMouseRetargetTest`.
