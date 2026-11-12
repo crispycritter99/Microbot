@@ -16,6 +16,7 @@ public class MicrobotPluginListPanelOpenConfigTest {
     @SuppressWarnings("unchecked")
     public void openingPluginWithoutConfigDescriptorDoesNotBuildConfigPanel() {
         Provider<MicrobotConfigPanel> configPanelProvider = mock(Provider.class);
+        Provider<LocalPluginsPanel> localPluginsPanelProvider = mock(Provider.class);
         MicrobotPluginListPanel panel = new MicrobotPluginListPanel(
                 mock(ConfigManager.class),
                 mock(PluginManager.class),
@@ -23,7 +24,9 @@ public class MicrobotPluginListPanelOpenConfigTest {
                 mock(ExternalPluginManager.class),
                 mock(EventBus.class),
                 configPanelProvider,
-                mock(MicrobotBugReporter.class));
+                localPluginsPanelProvider,
+                mock(MicrobotBugReporter.class),
+                mock(MicrobotPluginUsage.class));
 
         panel.openConfigurationPanel(new MicrobotPluginConfigurationDescriptor(
                 "No Config", "Plugin without config", new String[0], null, null));
