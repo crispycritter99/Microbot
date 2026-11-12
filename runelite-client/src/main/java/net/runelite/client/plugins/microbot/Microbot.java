@@ -774,6 +774,39 @@ public class Microbot {
         doInvoke(entry, rectangle, true);
     }
 
+    public static void doInvokeKeepingMouse(NewMenuEntry entry, Rectangle rectangle) {
+        Rectangle clear = Rs2UiHelper.isFallbackRectangle(rectangle) ? null
+                : Rs2UiHelper.clearOfInterfaces(rectangle, Rs2UiHelper.sceneViewportBounds(),
+                        Rs2UiHelper.visibleSceneOverlayBounds());
+        java.awt.Point position = mouse.getMousePosition();
+        if (clear != null) {
+            Rectangle center = new Rectangle(clear);
+            center.grow(-(clear.width / 5), -(clear.height / 5));
+            Point point = center.contains(position) ? new Point(position.x, position.y)
+                    : gaussianClickPoint(center);
+            mouse.click(point, entry);
+            if (!Microbot.getClient().isClientThread()) {
+                sleep(Rs2Random.logNormalBounded(50, 100));
+            }
+        } else {
+            doInvoke(entry, rectangle);
+        }
+    }
+
+    private static Point gaussianClickPoint(Rectangle bounds) {
+        // Three standard deviations fit between the center and each edge.
+        double centerX = bounds.x + (bounds.width - 1) / 2.0;
+        double centerY = bounds.y + (bounds.height - 1) / 2.0;
+        for (int attempt = 0; attempt < 16; attempt++) {
+            int x = (int) Math.round(Rs2Random.gaussRand(centerX, bounds.width / 6.0));
+            int y = (int) Math.round(Rs2Random.gaussRand(centerY, bounds.height / 6.0));
+            if (bounds.contains(x, y)) {
+                return new Point(x, y);
+            }
+        }
+        return new Point((int) Math.round(centerX), (int) Math.round(centerY));
+    }
+
     private static void doInvoke(NewMenuEntry entry, Rectangle rectangle, boolean quick) {
         try {
             Rectangle visible = Rs2UiHelper.isFallbackRectangle(rectangle) ? null : Rs2UiHelper.clipToCanvas(rectangle);

@@ -31,6 +31,7 @@ public enum BoltType {
     
     EMERALD("Emerald bolts", "Emerald bolts (e)", ItemID.XBOWS_CROSSBOW_BOLTS_MITHRIL_TIPPED_EMERALD, ItemID.XBOWS_CROSSBOW_BOLTS_MITHRIL_TIPPED_EMERALD_ENCHANTED, 27,
             new int[]{ItemID.AIRRUNE, ItemID.COSMICRUNE, ItemID.NATURERUNE}, new int[]{3, 1, 1}),
+
     
     EMERALD_DRAGON("Emerald dragon bolts", "Emerald dragon bolts (e)", ItemID.DRAGON_BOLTS_UNENCHANTED_EMERALD, ItemID.DRAGON_BOLTS_ENCHANTED_EMERALD, 27,
             new int[]{ItemID.AIRRUNE, ItemID.COSMICRUNE, ItemID.NATURERUNE}, new int[]{3, 1, 1}),
@@ -48,6 +49,8 @@ public enum BoltType {
             new int[]{ItemID.FIRERUNE, ItemID.BLOODRUNE, ItemID.COSMICRUNE}, new int[]{5, 1, 1}),
     
     DIAMOND("Diamond bolts", "Diamond bolts (e)", ItemID.XBOWS_CROSSBOW_BOLTS_ADAMANTITE_TIPPED_DIAMOND, ItemID.XBOWS_CROSSBOW_BOLTS_ADAMANTITE_TIPPED_DIAMOND_ENCHANTED, 57,
+            new int[]{ItemID.EARTHRUNE, ItemID.COSMICRUNE, ItemID.LAWRUNE}, new int[]{10, 1, 2}),
+    DIAMOND_ASCENSION("Diamond ascension bolts", "Diamond ascension bolts (e)", 34690, 34696, 57,
             new int[]{ItemID.EARTHRUNE, ItemID.COSMICRUNE, ItemID.LAWRUNE}, new int[]{10, 1, 2}),
     
     DIAMOND_DRAGON("Diamond dragon bolts", "Diamond dragon bolts (e)", ItemID.DRAGON_BOLTS_UNENCHANTED_DIAMOND, ItemID.DRAGON_BOLTS_ENCHANTED_DIAMOND, 57,

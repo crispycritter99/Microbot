@@ -29,8 +29,23 @@ import java.util.stream.Stream;
 
 public class ThievingLocalScript extends Script {
 
-    public static String version = "1.6.2";
+    public static String version = "1.6.4";
     ThievingConfig config;
+
+    private boolean pickpocketKeepingMouse(String name) {
+        return pickpocketKeepingMouse(Rs2Npc.getNpc(name));
+    }
+
+    private boolean pickpocketKeepingMouse(Map<NPC, HighlightedNpc> highlighted) {
+        return highlighted.keySet().stream().findFirst()
+                .map(this::pickpocketKeepingMouse).orElse(false);
+    }
+
+    private boolean pickpocketKeepingMouse(NPC npc) {
+        if (npc == null) return false;
+        Rs2NpcModel model = npc instanceof Rs2NpcModel ? (Rs2NpcModel) npc : new Rs2NpcModel(npc);
+        return Rs2Npc.interact(model, "pickpocket", true);
+    }
 
     public boolean run(ThievingConfig config) {
         this.config = config;
@@ -118,12 +133,12 @@ public class ThievingLocalScript extends Script {
                 .orElse(null);
         Map<NPC, HighlightedNpc> highlightedNpcs =  net.runelite.client.plugins.npchighlight.NpcIndicatorsPlugin.getHighlightedNpcs();
         if (highlightedNpcs.isEmpty()) {
-            if (Rs2Npc.pickpocket(npc)) {
+            if (pickpocketKeepingMouse(npc)) {
                 Rs2Walker.setTarget(null);
                 sleep(50, 250);
             }
         } else {
-            if (Rs2Npc.pickpocket(highlightedNpcs)) {
+            if (pickpocketKeepingMouse(highlightedNpcs)) {
                 sleep(50, 250);
             }
         }
@@ -198,12 +213,12 @@ public class ThievingLocalScript extends Script {
             if (highlightedNpcs.isEmpty()) {
                 if (Rs2Npc.getNpc(config.THIEVING_NPC().getName()) == null) {
                     Rs2Walker.walkTo(initialPlayerLocation);
-                }else if (Rs2Npc.pickpocket(config.THIEVING_NPC().getName())) {
+                }else if (pickpocketKeepingMouse(config.THIEVING_NPC().getName())) {
                     Rs2Walker.setTarget(null);
                     sleep(50, 250);
                 }
             } else {
-                if (Rs2Npc.pickpocket(highlightedNpcs)) {
+                if (pickpocketKeepingMouse(highlightedNpcs)) {
                     sleep(50, 250);
                 }
             }
@@ -231,7 +246,7 @@ public class ThievingLocalScript extends Script {
                 Optional<Rs2NpcModel> wealthyCitizenToPickpocket = wealthyCitizenInteracting.stream().findFirst();
                 if (wealthyCitizenToPickpocket.isPresent()) {
                     Rs2NpcModel pickpocketnpc = wealthyCitizenToPickpocket.get();
-                    if (!Rs2Player.isAnimating(3000) && Rs2Npc.pickpocket(pickpocketnpc)) {
+                    if (!Rs2Player.isAnimating(3000) && pickpocketKeepingMouse(pickpocketnpc)) {
                         Microbot.status = "Pickpocketting " + pickpocketnpc.getName();
                         sleep(300, 600);
                     }

@@ -636,6 +636,10 @@ public class Rs2Npc {
      */
 
     public static boolean interact(Rs2NpcModel npc, String action) {
+        return interact(npc, action, false);
+    }
+
+    public static boolean interact(Rs2NpcModel npc, String action, boolean keepMousePosition) {
         if (npc == null) {
             log.error("Error interacting with NPC for action '{}': NPC is null", action);
             return false;
@@ -723,7 +727,7 @@ public class Rs2Npc {
                 Rs2Camera.turnTo(npc);
             }
 
-            Microbot.doInvoke(new NewMenuEntry()
+            NewMenuEntry entry = new NewMenuEntry()
                     .param0(0)
                     .param1(0)
                     .opcode(menuAction.getId())
@@ -731,9 +735,12 @@ public class Rs2Npc {
                     .itemId(-1)
                     .target(npc.getName())
                     .actor(npc)
-                    .option(action)
-                    ,
-                Rs2UiHelper.getActorClickbox(npc));
+                    .option(action);
+            if (keepMousePosition) {
+                Microbot.doInvokeKeepingMouse(entry, Rs2UiHelper.getActorClickbox(npc));
+            } else {
+                Microbot.doInvoke(entry, Rs2UiHelper.getActorClickbox(npc));
+            }
             return true;
 
         } catch (Exception ex) {

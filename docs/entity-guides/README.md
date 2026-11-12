@@ -42,6 +42,8 @@ Can't-reach recovery walks to the template tile, off the client thread: [movemen
 
 ## Format
 
+Repeated NPC clicks may reuse the current pointer only while it remains inside the current actor clickbox after viewport and interface clipping. Recheck on every interaction: NPC movement, camera movement, and open interfaces can invalidate a previously safe point. `Rs2Npc.interact(model, action, true)` opts into this behavior; ordinary interactions retain their default point selection.
+
 Each entity guide is a numbered list of gotchas. Each entry follows this structure:
 
 ```
