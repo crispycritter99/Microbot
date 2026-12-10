@@ -123,7 +123,7 @@ public class AutoChinScript extends Script {
             } catch (Exception ex) {
                 Microbot.logStackTrace(this.getClass().getSimpleName(), ex);
             }
-        }, 0, 200, TimeUnit.MILLISECONDS);
+        }, 0, 100, TimeUnit.MILLISECONDS);
         return true;
     }
 
@@ -288,7 +288,7 @@ public class AutoChinScript extends Script {
                         return;
                     }
                 }
-                System.out.println(sortedTraps.size());
+                System.out.println(sortedTraps.size()   );
                 Rs2TileObjectModel trapObject = rs2TileObjectCache.query()
                         .fromWorldView()
                         .where(x -> x.getWorldLocation().equals(foundTrap.getWorldLocation())
@@ -334,7 +334,7 @@ public class AutoChinScript extends Script {
                 }, 3000);
                 LOG_MEAN = 0.06;LOG_STD = 0.6;r = new Random();gaussian = r.nextGaussian();
                 value = Math.exp(LOG_MEAN + LOG_STD * gaussian);
-                sleep((int) value*200);
+                sleep((int) value*100);
                 System.out.println("Handled trap " + foundTrap.getWorldLocation());
             }
 

@@ -47,7 +47,7 @@ private boolean init = true;
 //                SalamanderLocalHunting salamanderType = getSalamander(config);
                     if (Rs2Inventory.contains("kebbity tuft",false)){
                         Rs2Walker.walkTo(new WorldPoint(1559,9452,0));
-                        Rs2Inventory.dropAll(false,  "fur");
+//                        Rs2Inventory.dropAll(false,  "fur");
                         Rs2Inventory.dropAll(true,  "bones");
                         Rs2Inventory.dropAll(false,  "raw");
                         Rs2Npc.interact("Guild Hunter Aco (Expert)","Rumour");
@@ -89,7 +89,7 @@ private boolean init = true;
 
 
                 if (Rs2Player.getPoseAnimation()==5160) {
-                    Rs2Inventory.dropAll(false,  "fur");
+//                    Rs2Inventory.dropAll(false,  "fur");
                     Rs2Inventory.dropAll(true,  "bones");
                     Rs2Inventory.dropAll(false,  "raw");
                 }

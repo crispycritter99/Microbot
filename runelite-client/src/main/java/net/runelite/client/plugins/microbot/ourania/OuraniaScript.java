@@ -36,10 +36,12 @@ import net.runelite.client.plugins.skillcalculator.skills.MagicAction;
 import javax.inject.Inject;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -53,6 +55,18 @@ public class OuraniaScript extends Script
 	private final List<Integer> massWorlds = List.of(327, 480);
 	private final OuraniaLocalPlugin plugin;
 	private int selectedWorld = 0;
+    private long nextInteractionAtMs;
+    private List<Pouch> pouchesToEmpty;
+    private int nextPouchToEmpty;
+    private boolean healingAtBank;
+    private boolean profitCalculatedThisVisit;
+    private boolean essenceSupplyValidated;
+    private String pendingPotionName;
+    private int potionStage;
+    private Pouch pendingBankFillPouch;
+    private int pendingBankFillRemaining;
+    private int pendingBankFillEssenceCount;
+    private long pendingBankFillDeadlineMs;
     public Instant startTime;
 	String moltenGlass = "molten glass";
 	String glassblowingPipe = "glassblowing pipe";
@@ -109,7 +123,19 @@ public class OuraniaScript extends Script
 
 				if (Rs2Inventory.anyPouchUnknown())
 				{
-					Rs2Inventory.checkPouches();
+					if (isInteractionDelayComplete())
+					{
+						Pouch pouchToCheck = Arrays.stream(Pouch.values())
+							.filter(Pouch::hasRequiredRunecraftingLevel)
+							.filter(Pouch::hasPouchInInventory)
+							.filter(Pouch::isUnknown)
+							.findFirst()
+							.orElse(null);
+						if (pouchToCheck != null && pouchToCheck.check())
+						{
+							scheduleNextInteraction();
+						}
+					}
 					return;
 				}
 
@@ -144,32 +170,7 @@ public class OuraniaScript extends Script
 				switch (state)
 				{
 					case CRAFTING:
-//						if (!Rs2Inventory.hasItem(config.essence().getItemId()) && Rs2Inventory.hasAnyPouch() && !Rs2Inventory.allPouchesEmpty())
-//						{
-//							Rs2Inventory.emptyPouches();
-//							return;
-//						}
-						//if
-						if (Rs2Player.isMoving()) return;
-						while (!Rs2Inventory.allPouchesEmpty()) {
-							if (!Rs2Inventory.isFull()&&Rs2Inventory.hasAnyPouch()&&!Rs2Inventory.allPouchesEmpty()) {
-								Rs2Inventory.emptyPouches();
-								double LOG_MEAN = 0.05; double LOG_STD = 0.34;
-								Random r = new Random();double gaussian = r.nextGaussian();
-								double value = Math.exp(LOG_MEAN + LOG_STD * gaussian);
-								sleep((int) value*600);
-//								Rs2Inventory.waitForInventoryChanges(600);
-							}
-							Microbot.getRs2TileObjectCache().query().withId(ObjectID.RC_ZMI_DUNGEON_CRACKED_CENTER_ALTAR).interact("craft-rune");
-							Rs2Player.waitForXpDrop(Skill.RUNECRAFT);
-//							Rs2Inventory.emptyPouches();
-							double LOG_MEAN = 0.05; double LOG_STD = 0.34;
-							Random r = new Random();double gaussian = r.nextGaussian();
-							double value = Math.exp(LOG_MEAN + LOG_STD * gaussian);
-							sleep((int) value*400);
-//							sleep(400,800);
-						}
-//						Rs2Inventory.waitForInventoryChanges(5000);
+						handleCrafting();
 						break;
 					case RESETTING:
 						if (Rs2Player.getWorldLocation().distanceTo(new WorldPoint(2468, 3246, 0)) > 24)
@@ -180,7 +181,7 @@ public class OuraniaScript extends Script
 						double LOG_MEAN = 0.05; double LOG_STD = 0.34;
 						Random r = new Random();double gaussian = r.nextGaussian();
 						double value = Math.exp(LOG_MEAN + LOG_STD * gaussian);
-						sleep((int) value*400);
+						sleep((int) (value * 400));
 						if (plugin.isBreakHandlerEnabled())
 						{
 							BreakHandlerScript.setLockState(false);
@@ -192,14 +193,14 @@ public class OuraniaScript extends Script
 							 LOG_MEAN = 0.05;  LOG_STD = 0.34;
 							r = new Random(); gaussian = r.nextGaussian();
 							value = Math.exp(LOG_MEAN + LOG_STD * gaussian);
-							sleep((int) value*400);
+							sleep((int) (value * 400));
 							Rs2Magic.repairPouchesWithLunar();
 							return;
 						}
 
 						r = new Random();gaussian = r.nextGaussian();
 						value = Math.exp(LOG_MEAN + LOG_STD * gaussian);
-						sleep((int) value*400);
+						sleep((int) (value * 400));
 						if (config.directInteract() && Microbot.isPluginEnabled(GpuPlugin.class))
 						{
 							Microbot.getRs2TileObjectCache().query().withId(ObjectID.RC_ZMI_DUNGEON_ENTRANCE).interact("Climb");
@@ -236,179 +237,7 @@ public class OuraniaScript extends Script
 						}
 						break;
 					case BANKING:
-						if (plugin.isRanOutOfAutoPay())
-						{
-							Microbot.showMessage("You have ran out of auto-pay runes, check runepouch!");
-							Microbot.stopPlugin(plugin);
-							return;
-						}
-
-						if (!Rs2Bank.isOpen())
-						{
-							Rs2NpcModel eniola = Microbot.getRs2NpcCache().query().withId(NpcID.RC_ZMI_BANKER).nearest();
-							if (eniola == null)
-							{
-								return;
-							}
-							eniola.click("bank");
-							sleepUntil(Rs2Bank::isOpen, 3000);
-							return;
-						}
-
-						if (!config.toggleProfitCalculator())
-						{
-							plugin.calcuateProfit();
-						}
-
-						boolean hasRunes = Rs2Inventory.items().anyMatch(item -> item.getName().toLowerCase().contains("rune") && !item.getName().toLowerCase().contains("rune pouch"));
-
-						if (hasRunes)
-						{
-							if (config.useDepositAll())
-							{
-								Rs2Bank.depositAll();
-							}
-							else
-							{
-								// Get all RunePouchType IDs
-								Integer[] runePouchIds = Arrays.stream(RunePouchType.values())
-									.map(RunePouchType::getItemId)
-									.toArray(Integer[]::new);
-
-								// Get all eligible pouch IDs based on Runecrafting level
-								Integer[] eligiblePouchIds = Arrays.stream(Pouch.values())
-									.filter(Pouch::hasRequiredRunecraftingLevel)
-									.flatMap(pouch -> Arrays.stream(pouch.getItemIds()).boxed())
-									.toArray(Integer[]::new);
-
-								// Combine RunePouchType IDs and eligible pouch IDs into a single array
-								Integer[] excludedIds = Stream.concat(Arrays.stream(runePouchIds), Arrays.stream(eligiblePouchIds))
-									.toArray(Integer[]::new);
-
-								Rs2Bank.depositAllExcept(excludedIds);
-								Rs2Inventory.waitForInventoryChanges(1800);
-							}
-						}
-
-						if (config.useEnergyRestorePotions() && Rs2Player.getRunEnergy() <= config.drinkAtPercent())
-						{
-							boolean hasStaminaPotion = Rs2Bank.hasItem(Rs2Potion.getStaminaPotion());
-							boolean hasEnergyRestorePotion = Rs2Bank.hasItem(Rs2Potion.getRestoreEnergyPotionsVariants());
-
-							if ((Rs2Player.hasStaminaBuffActive() && hasEnergyRestorePotion) || (!hasStaminaPotion && hasEnergyRestorePotion))
-							{
-								Rs2ItemModel energyRestoreItem = Rs2Bank.bankItems().stream()
-									.filter(rs2Item -> Rs2Potion.getRestoreEnergyPotionsVariants().stream()
-										.anyMatch(variant -> rs2Item.getName().toLowerCase().contains(variant.toLowerCase())))
-									.min(Comparator.comparingInt(rs2Item -> getDoseFromName(rs2Item.getName())))
-									.orElse(null);
-
-								if (energyRestoreItem == null)
-								{
-									Microbot.showMessage("Unable to find Restore Energy Potion but hasItem?");
-									Microbot.stopPlugin(plugin);
-									return;
-								}
-
-								withdrawAndDrink(energyRestoreItem.getName());
-							}
-							else if (hasStaminaPotion)
-							{
-								Rs2ItemModel staminaPotionItem = Rs2Bank.bankItems().stream()
-									.filter(rs2Item -> rs2Item.getName().toLowerCase().contains(Rs2Potion.getStaminaPotion().toLowerCase()))
-									.min(Comparator.comparingInt(rs2Item -> getDoseFromName(rs2Item.getName())))
-									.orElse(null);
-
-								if (staminaPotionItem == null)
-								{
-									Microbot.showMessage("Unable to find Stamina Potion but hasItem?");
-									Microbot.stopPlugin(plugin);
-									return;
-								}
-
-								withdrawAndDrink(staminaPotionItem.getName());
-							}
-							else
-							{
-								Microbot.showMessage("Unable to find Stamina Potion OR Energy Restore Potions");
-								Microbot.stopPlugin(plugin);
-								return;
-							}
-						}
-
-						if (Rs2Player.getHealthPercentage() <= config.eatAtPercent())
-						{
-							while (Rs2Player.getHealthPercentage() < 100 && isRunning())
-							{
-								if (!Rs2Bank.hasItem(config.food().getId()))
-								{
-									Microbot.showMessage("Missing Food in Bank!");
-									Microbot.stopPlugin(plugin);
-									break;
-								}
-
-								Rs2Bank.withdrawOne(config.food().getId());
-								Rs2Inventory.waitForInventoryChanges(1800);
-								Rs2Player.useFood();
-								sleepUntil(() -> !Rs2Inventory.hasItem(config.food().getId()));
-							}
-
-							if (Rs2Inventory.hasItem(ItemID.JUG_EMPTY))
-							{
-								Rs2Bank.depositAll(ItemID.JUG_EMPTY);
-								Rs2Inventory.waitForInventoryChanges(1800);
-							}
-						}
-						Rs2Player.useFood();
-						int requiredEssence = Rs2Inventory.emptySlotCount() + Rs2Inventory.getRemainingCapacityInPouches();
-						int requiredMoltenGlass = 11-Rs2Inventory.count("molten glass");
-						int fixedspaces = 3;
-
-						if (!Rs2Bank.hasBankItem(config.essence().getItemId(), requiredEssence))
-						{
-							Microbot.showMessage("Not enough essence to full run");
-							Microbot.stopPlugin(plugin);
-							return;
-						}
-//						if (!Rs2Inventory.contains("molten glass")&&Rs2Inventory.allPouchesEmpty()){
-//							int runecraftLevel = Rs2Player.getBoostedSkillLevel(Skill.RUNECRAFT);
-//							int pouchSize=27;
-//							if (runecraftLevel >= 85) {
-//								pouchSize=40;
-//							} else if (runecraftLevel >= 75) {
-//								pouchSize=27;
-//							} else if (runecraftLevel >= 50) {
-//								pouchSize=16;
-//							} else {
-//								pouchSize=8;
-//							}
-//							int moltenglassreq=11;
-//							int numberOfWithdraws=(28-moltenglassreq-fixedspaces+pouchSize)/(28-moltenglassreq-fixedspaces);
-//							Rs2Bank.withdrawX("molten glass", 11);
-//							Rs2Bank.withdrawAll(config.essence().getItemId());
-//							for (int count = 0; count <numberOfWithdraws; count++) {
-//								Rs2Inventory.fillPouches();
-//								Rs2Bank.withdrawAll(config.essence().getItemId());
-//							}
-//						}
-//						else {
-//							if (!Rs2Inventory.contains("molten glass")) {
-//								Rs2Bank.withdrawX("molten glass", 11);
-//							}
-							if (Rs2Inventory.hasAnyPouch()) {
-								while (!Rs2Inventory.allPouchesFull() && isRunning()) {
-									Rs2Bank.withdrawAll(config.essence().getItemId());
-									Rs2Inventory.fillPouches();
-									Rs2Inventory.waitForInventoryChanges(1800);
-								}
-							}
-
-							Rs2Bank.withdrawAll(config.essence().getItemId());
-							Rs2Inventory.waitForInventoryChanges(1800);
-//						}
-						if (Rs2Bank.closeBank())Rs2Antiban.takeMicroBreakByChance();
-						sleepUntil(() -> !Rs2Bank.isOpen());
-						Rs2Antiban.takeMicroBreakByChance();
+						handleBanking();
 						break;
 					case RUNNING_TO_ALTAR:
 						if (plugin.isBreakHandlerEnabled())
@@ -438,7 +267,7 @@ public class OuraniaScript extends Script
 									 LOG_MEAN = 0.05;  LOG_STD = 0.34;
 									 r = new Random(); gaussian = r.nextGaussian();
 									value = Math.exp(LOG_MEAN + LOG_STD * gaussian);
-									sleep((int) value*500+500);
+									sleep((int) (value * 500 + 500));
 									Rs2Inventory.hover(0);
 								}
 								Rs2Inventory.waitForInventoryChanges(1800);
@@ -496,6 +325,375 @@ public class OuraniaScript extends Script
 		return true;
 	}
 
+	private void handleCrafting()
+	{
+		if (Rs2Player.isMoving())
+		{
+			return;
+		}
+
+		if (pouchesToEmpty == null)
+		{
+			pouchesToEmpty = new ArrayList<>();
+			nextPouchToEmpty = 0;
+			if (!Rs2Inventory.isFull())
+			{
+				Arrays.stream(Pouch.values())
+					.filter(Pouch::hasRequiredRunecraftingLevel)
+					.filter(Pouch::hasPouchInInventory)
+					.filter(pouch -> pouch.getHolding() > 0)
+					.forEach(pouchesToEmpty::add);
+			}
+		}
+
+		if (nextPouchToEmpty < pouchesToEmpty.size() && !Rs2Inventory.isFull())
+		{
+			if (!isInteractionDelayComplete())
+			{
+				return;
+			}
+			Pouch pouch = pouchesToEmpty.get(nextPouchToEmpty);
+			if (pouch.empty())
+			{
+				nextPouchToEmpty++;
+				if (nextPouchToEmpty >= pouchesToEmpty.size())
+				{
+					// The altar can accept the queued craft action immediately after the
+					// final pouch-empty action; don't wait for the inventory update here.
+					handleAltarCrafting();
+					return;
+				}
+			}
+			scheduleNextInteraction();
+			return;
+		}
+
+		boolean pouchEmptyWasDispatched = !pouchesToEmpty.isEmpty()
+			&& nextPouchToEmpty >= pouchesToEmpty.size();
+		if (!Rs2Inventory.hasItem(config.essence().getItemId()) && !pouchEmptyWasDispatched)
+		{
+			Microbot.status = Rs2Inventory.isFull()
+				? "Ourania: inventory full; cannot empty another pouch"
+				: "Ourania: waiting for essence from the pouches";
+			return;
+		}
+		handleAltarCrafting();
+	}
+
+	private void handleAltarCrafting()
+	{
+		if (!isInteractionDelayComplete())
+		{
+			return;
+		}
+		boolean altarClicked = Microbot.getRs2TileObjectCache().query()
+			.withId(ObjectID.RC_ZMI_DUNGEON_CRACKED_CENTER_ALTAR)
+			.interact("craft-rune");
+		if (!altarClicked)
+		{
+			Microbot.status = "Ourania: unable to interact with the altar";
+			scheduleNextInteraction();
+			return;
+		}
+
+		Microbot.status = "Ourania: crafting runes";
+		boolean xpObserved = Rs2Player.waitForXpDrop(Skill.RUNECRAFT, 5000);
+		pouchesToEmpty = null;
+		nextPouchToEmpty = 0;
+		scheduleNextInteraction();
+		if (!xpObserved)
+		{
+			Microbot.status = "Ourania: waiting for runecrafting XP; retrying after a pause";
+		}
+	}
+
+	private void handleBanking()
+	{
+		if (plugin.isRanOutOfAutoPay())
+		{
+			Microbot.showMessage("You have run out of auto-pay runes; check your rune pouch.");
+			Microbot.stopPlugin(plugin);
+			return;
+		}
+
+		if (!Rs2Bank.isOpen())
+		{
+			if (!isInteractionDelayComplete())
+			{
+				return;
+			}
+			Rs2NpcModel eniola = Microbot.getRs2NpcCache().query().withId(NpcID.RC_ZMI_BANKER).nearest();
+			if (eniola != null && eniola.click("bank"))
+			{
+				profitCalculatedThisVisit = false;
+				essenceSupplyValidated = false;
+				scheduleNextInteraction();
+			}
+			return;
+		}
+
+		if (!isInteractionDelayComplete())
+		{
+			return;
+		}
+		if (pendingBankFillPouch != null)
+		{
+			boolean fillObserved = pendingBankFillPouch.getRemaining() < pendingBankFillRemaining
+				|| Rs2Inventory.count(config.essence().getItemId()) < pendingBankFillEssenceCount;
+			if (fillObserved)
+			{
+				pendingBankFillPouch = null;
+			}
+			else if (System.currentTimeMillis() < pendingBankFillDeadlineMs)
+			{
+				return;
+			}
+			else
+			{
+				pendingBankFillPouch = null;
+			}
+		}
+		if (!config.toggleProfitCalculator() && !profitCalculatedThisVisit)
+		{
+			plugin.calcuateProfit();
+			profitCalculatedThisVisit = true;
+		}
+
+		boolean hasRunes = Rs2Inventory.items().anyMatch(item -> item.getName() != null
+			&& item.getName().toLowerCase().contains("rune")
+			&& !item.getName().toLowerCase().contains("rune pouch"));
+		if (hasRunes)
+		{
+			if (config.useDepositAll())
+			{
+				Rs2Bank.depositAll();
+			}
+			else
+			{
+				Integer[] runePouchIds = Arrays.stream(RunePouchType.values())
+					.map(RunePouchType::getItemId)
+					.toArray(Integer[]::new);
+				Integer[] eligiblePouchIds = Arrays.stream(Pouch.values())
+					.filter(Pouch::hasRequiredRunecraftingLevel)
+					.flatMap(pouch -> Arrays.stream(pouch.getItemIds()).boxed())
+					.toArray(Integer[]::new);
+				Integer[] excludedIds = Stream.concat(Arrays.stream(runePouchIds), Arrays.stream(eligiblePouchIds))
+					.toArray(Integer[]::new);
+				Rs2Bank.depositAllExcept(excludedIds);
+			}
+			scheduleNextInteraction();
+			return;
+		}
+
+		if (((config.useEnergyRestorePotions()
+			&& Rs2Player.getRunEnergy() <= config.drinkAtPercent()) || potionStage > 0)
+			&& handleEnergyRestore())
+		{
+			return;
+		}
+		if (handleBankFood())
+		{
+			return;
+		}
+		if (Rs2Inventory.hasItem(ItemID.JUG_EMPTY))
+		{
+			Rs2Bank.depositAll(ItemID.JUG_EMPTY);
+			scheduleNextInteraction();
+			return;
+		}
+
+		if (!essenceSupplyValidated)
+		{
+			int requiredEssence = Rs2Inventory.emptySlotCount() + Rs2Inventory.getRemainingCapacityInPouches();
+			if (!Rs2Bank.hasBankItem(config.essence().getItemId(), requiredEssence))
+			{
+				Microbot.showMessage("Not enough essence in the bank for a full run.");
+				Microbot.stopPlugin(plugin);
+				return;
+			}
+			essenceSupplyValidated = true;
+		}
+
+		if (Rs2Inventory.hasAnyPouch() && !Rs2Inventory.allPouchesFull())
+		{
+			if (Rs2Inventory.hasItem(config.essence().getItemId()))
+			{
+				Pouch pouch = Arrays.stream(Pouch.values())
+					.filter(Pouch::hasRequiredRunecraftingLevel)
+					.filter(Pouch::hasPouchInInventory)
+					.filter(candidate -> candidate.getRemaining() > 0)
+					.findFirst()
+					.orElse(null);
+				if (pouch == null)
+				{
+					return;
+				}
+				pendingBankFillRemaining = pouch.getRemaining();
+				pendingBankFillEssenceCount = Rs2Inventory.count(config.essence().getItemId());
+				if (pouch.fill())
+				{
+					pendingBankFillPouch = pouch;
+					pendingBankFillDeadlineMs = System.currentTimeMillis() + 3000;
+				}
+				scheduleNextInteraction();
+				return;
+			}
+		}
+
+		if (Rs2Inventory.emptySlotCount() > 0 && Rs2Bank.hasItem(config.essence().getItemId()))
+		{
+			Rs2Bank.withdrawAll(config.essence().getItemId());
+			scheduleNextInteraction();
+			return;
+		}
+
+		if (!Rs2Inventory.hasItem(config.essence().getItemId())
+			&& (!Rs2Inventory.hasAnyPouch() || Rs2Inventory.allPouchesEmpty()))
+		{
+			if (!Rs2Bank.hasItem(config.essence().getItemId()))
+			{
+				Microbot.showMessage("No essence remains in the bank.");
+				Microbot.stopPlugin(plugin);
+				return;
+			}
+			if (Rs2Inventory.emptySlotCount() == 0)
+			{
+				Microbot.showMessage("No free inventory space for essence.");
+				Microbot.stopPlugin(plugin);
+				return;
+			}
+		}
+
+		if (Rs2Bank.closeBank())
+		{
+			profitCalculatedThisVisit = false;
+			essenceSupplyValidated = false;
+			Rs2Antiban.takeMicroBreakByChance();
+			scheduleNextInteraction();
+		}
+	}
+
+	private boolean handleEnergyRestore()
+	{
+		if (potionStage == 1)
+		{
+			if (!Rs2Inventory.hasItem(pendingPotionName))
+			{
+				if (Rs2Bank.hasItem(pendingPotionName))
+				{
+					Rs2Bank.withdrawOne(pendingPotionName);
+					scheduleNextInteraction();
+					return true;
+				}
+				potionStage = 0;
+				pendingPotionName = null;
+				return false;
+			}
+			if (Rs2Inventory.interact(pendingPotionName, "drink"))
+			{
+				potionStage = 2;
+			}
+			scheduleNextInteraction();
+			return true;
+		}
+		if (potionStage == 2)
+		{
+			String simplifiedName = pendingPotionName.replaceAll("\\s*\\(\\d+\\)", "").trim();
+			if (Rs2Inventory.hasItem(simplifiedName))
+			{
+				Rs2Bank.depositOne(simplifiedName);
+				potionStage = 3;
+				scheduleNextInteraction();
+				return true;
+			}
+			potionStage = 3;
+		}
+		if (potionStage == 3)
+		{
+			if (Rs2Inventory.hasItem(ItemID.VIAL_EMPTY))
+			{
+				Rs2Bank.depositOne(ItemID.VIAL_EMPTY);
+				scheduleNextInteraction();
+				return true;
+			}
+			potionStage = 0;
+			pendingPotionName = null;
+			return false;
+		}
+
+		boolean hasStaminaPotion = Rs2Bank.hasItem(Rs2Potion.getStaminaPotion());
+		boolean hasRestorePotion = Rs2Bank.hasItem(Rs2Potion.getRestoreEnergyPotionsVariants());
+		Rs2ItemModel potion = null;
+		if ((Rs2Player.hasStaminaBuffActive() && hasRestorePotion) || (!hasStaminaPotion && hasRestorePotion))
+		{
+			potion = Rs2Bank.bankItems().stream()
+				.filter(item -> Rs2Potion.getRestoreEnergyPotionsVariants().stream()
+					.anyMatch(variant -> item.getName().toLowerCase().contains(variant.toLowerCase())))
+				.min(Comparator.comparingInt(item -> getDoseFromName(item.getName())))
+				.orElse(null);
+		}
+		else if (hasStaminaPotion)
+		{
+			potion = Rs2Bank.bankItems().stream()
+				.filter(item -> item.getName().toLowerCase().contains(Rs2Potion.getStaminaPotion().toLowerCase()))
+				.min(Comparator.comparingInt(item -> getDoseFromName(item.getName())))
+				.orElse(null);
+		}
+		if (potion == null)
+		{
+			Microbot.showMessage("No stamina or energy restore potions are available.");
+			Microbot.stopPlugin(plugin);
+			return true;
+		}
+		pendingPotionName = potion.getName();
+		potionStage = 1;
+		Rs2Bank.withdrawOne(pendingPotionName);
+		scheduleNextInteraction();
+		return true;
+	}
+
+	private boolean handleBankFood()
+	{
+		if (!healingAtBank && Rs2Player.getHealthPercentage() <= config.eatAtPercent())
+		{
+			healingAtBank = true;
+		}
+		if (!healingAtBank)
+		{
+			return false;
+		}
+		if (Rs2Player.getHealthPercentage() >= 100)
+		{
+			healingAtBank = false;
+			return false;
+		}
+		if (Rs2Inventory.hasItem(config.food().getId()))
+		{
+			Rs2Player.useFood();
+			scheduleNextInteraction();
+			return true;
+		}
+		if (!Rs2Bank.hasItem(config.food().getId()))
+		{
+			Microbot.showMessage("Missing food in the bank.");
+			Microbot.stopPlugin(plugin);
+			return true;
+		}
+		Rs2Bank.withdrawOne(config.food().getId());
+		scheduleNextInteraction();
+		return true;
+	}
+
+	private boolean isInteractionDelayComplete()
+	{
+		return System.currentTimeMillis() >= nextInteractionAtMs;
+	}
+
+	private void scheduleNextInteraction()
+	{
+		nextInteractionAtMs = System.currentTimeMillis() + ThreadLocalRandom.current().nextLong(600, 1001);
+	}
+
 	private boolean hasStateChanged()
 	{
 		if (Microbot.isDebug())
@@ -506,23 +704,11 @@ public class OuraniaScript extends Script
 		{
 			return true;
 		}
-		if (hasRequiredItems() && !isNearAltar())
+		if (state == OuraniaState.BANKING && Rs2Bank.isOpen())
 		{
-			return true;
+			return false;
 		}
-		if (hasRequiredItems() && isNearAltar())
-		{
-			return true;
-		}
-		if ((!hasRequiredItems() && isNearAltar()) || (!hasRequiredItems() && !isNearEniola()))
-		{
-			return true;
-		}
-		if (!hasRequiredItems() && isNearEniola())
-		{
-			return true;
-		}
-		return false;
+		return updateState() != state;
 	}
 
 	private OuraniaState updateState()
@@ -573,25 +759,6 @@ public class OuraniaScript extends Script
 			return false;
 		}
 		return Rs2Player.getWorldLocation().distanceTo2D(eniola.getWorldLocation()) < 12;
-	}
-
-	private void withdrawAndDrink(String potionItemName)
-	{
-		String simplifiedPotionName = potionItemName.replaceAll("\\s*\\(\\d+\\)", "").trim();
-		Rs2Bank.withdrawOne(potionItemName);
-		Rs2Inventory.waitForInventoryChanges(1800);
-		Rs2Inventory.interact(potionItemName, "drink");
-		Rs2Inventory.waitForInventoryChanges(1800);
-		if (Rs2Inventory.hasItem(simplifiedPotionName))
-		{
-			Rs2Bank.depositOne(simplifiedPotionName);
-			Rs2Inventory.waitForInventoryChanges(1800);
-		}
-		if (Rs2Inventory.hasItem(ItemID.VIAL_EMPTY))
-		{
-			Rs2Bank.depositOne(ItemID.VIAL_EMPTY);
-			Rs2Inventory.waitForInventoryChanges(1800);
-		}
 	}
 
 	private boolean isOnMassWorld()

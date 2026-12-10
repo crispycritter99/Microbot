@@ -1408,7 +1408,7 @@ public class Constants {
                     NpcID.BANKER_3092,
                     NpcID.BANKER_3093,
                     NpcID.BANKER_3094,
-                    NpcID.BANKER_TUTOR,
+                   // NpcID.BANKER_TUTOR,
                     NpcID.BANKER_3318,
                     NpcID.SIRSAL_BANKER,
                     NpcID.BANKER_3887,

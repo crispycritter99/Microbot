@@ -62,22 +62,25 @@ public class PlankRunnerScript extends Script {
                     case BANKING:
 //                        boolean isNearBank = Rs2Bank.isNearBank(plugin.getSawmillLocation().getBankLocation(), 15) ? Rs2Bank.openBank() : Rs2Bank.walkToBankAndUseBank(plugin.getSawmillLocation().getBankLocation());
 
-                        Rs2Walker.walkFastCanvas(new WorldPoint(1408+ Rs2Random.between(-3,3),3358+Rs2Random.between(-3,3),0));
-                        sleep(3000,4000);
+//                        Rs2Walker.walkFastCanvas(new WorldPoint(1408+ Rs2Random.between(-3,3),3358+Rs2Random.between(-3,3),0));
+//                        sleep(3000,4000);
                         Rs2Bank.openBank();
-                        sleepUntil(Rs2Bank::isOpen,5000);
+                        sleepUntil(Rs2Bank::isOpen,10000);
                         if (!Rs2Bank.isOpen()) return;
                         if (Rs2Inventory.contains(plugin.getPlank().getPlankItemId())) {
-                            Rs2Bank.depositAll(plugin.getPlank().getPlankItemId());
-                            Rs2Inventory.waitForInventoryChanges(1800);
-                            Rs2Inventory.interact("Plank sack","Empty");
-                            sleep(400,600);
-                            Rs2Bank.depositAll(plugin.getPlank().getPlankItemId());
-                            Rs2Inventory.waitForInventoryChanges(1800);
+//                            Rs2Bank.depositAll(plugin.getPlank().getPlankItemId());
+                            Rs2Bank.emptyContainers();
+                            Rs2Bank.depositAll();
+//                            Rs2Inventory.waitForInventoryChanges(1800);
+//                            Rs2Inventory.interact("Plank sack","Empty");
+//                            sleep(400,600);
+//                            Rs2Bank.depositAll(plugin.getPlank().getPlankItemId());
+//                            Rs2Inventory.waitForInventoryChanges(1800);
                         }
 
                         if (Rs2Inventory.emptySlotCount() < 24) {
                             Rs2Bank.depositAllExcept(false,"coins","log basket","plank sack");
+                            Rs2Bank.emptyContainers();
                             Rs2Inventory.waitForInventoryChanges(1800);
                         }
 

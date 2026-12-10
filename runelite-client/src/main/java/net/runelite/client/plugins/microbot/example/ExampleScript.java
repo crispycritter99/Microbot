@@ -377,8 +377,9 @@ public class ExampleScript extends Script {
                 Random r = new Random();double gaussian = r.nextGaussian();
                 double value = Math.exp(LOG_MEAN + LOG_STD * gaussian);
                 sleep((int) value * 100+2000);
-                    if (Rs2Inventory.combine(1755,34669)){
+//                    if (Rs2Inventory.combine(1755,34669)){
 //                        if (Rs2Inventory.combine(21350,33547)){
+                            if (Rs2Inventory.combine(9192,34684)){
                         Rs2Dialogue.sleepUntilHasCombinationDialogue();
                         sleepGaussian(300,50);
                         Rs2Keyboard.keyPress(KeyEvent.VK_SPACE);

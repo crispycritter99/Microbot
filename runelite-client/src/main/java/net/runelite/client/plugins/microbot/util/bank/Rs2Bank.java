@@ -1442,7 +1442,7 @@ public class Rs2Bank {
         if (widget == null) return false;
 
         Rs2Widget.clickWidget(widget);
-        sleep(1000, 2000); // Wait for containers to be emptied
+//        sleep(1000, 2000); // Wait for containers to be emptied
         
         return true;
     }
