@@ -6,6 +6,7 @@ import net.runelite.api.gameval.ItemID;
 import net.runelite.client.plugins.microbot.autobankstander.processors.BankStandingProcessor;
 import net.runelite.client.plugins.microbot.globval.enums.InterfaceTab;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
+import net.runelite.client.plugins.microbot.util.dialogues.Rs2Dialogue;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Staff;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
@@ -152,11 +153,12 @@ public class EnchantingProcessor implements BankStandingProcessor {
             if (widgetOpened) {
                 log.info("Production widget opened, selecting bolt type: {}", selectedBoltType.getEnchantedName());
                 // select the correct bolt type from the production menu
-                boolean selected = Rs2Widget.clickWidget(selectedBoltType.getEnchantedName(), Optional.of(270), 13, false);
+//                boolean selected = Rs2Widget.clickWidget(selectedBoltType.getEnchantedName(), Optional.of(270), 13, false);
+                boolean selected = Rs2Dialogue.keyPressForCombinationOption("bolts");
                 if (selected) {
                     log.info("Successfully selected bolt type, waiting for enchanting to complete");
                     sleepUntil(() -> Rs2Player.isAnimating(), 2000); // wait until we start the animation
-                    sleepUntil(() -> !Rs2Player.isAnimating(), 10000); // wait until the animation finishes
+                    sleepUntil(() -> !Rs2Player.isAnimating(4000), 10000); // wait until the animation finishes
                     return true;
                 } else {
                     log.info("Failed to select bolt type from production menu");
@@ -291,7 +293,7 @@ public class EnchantingProcessor implements BankStandingProcessor {
         // cast the crossbow bolt enchant spell using the specific widget ID 218.10
         try {
             log.info("Clicking Crossbow Bolt Enchantments spell at widget 218.10");
-            boolean success = Rs2Widget.clickWidget(218, 10);
+            boolean success = Rs2Widget.clickWidget(218, 13);
             if (success) {
                 log.info("Successfully clicked Crossbow Bolt Enchantments spell");
                 return true;

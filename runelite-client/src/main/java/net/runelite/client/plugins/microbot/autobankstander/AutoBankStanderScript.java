@@ -94,7 +94,14 @@ public class AutoBankStanderScript extends Script {
         }
         
         log.info("Initialization complete - switching to banking");
-        changeState(AutoBankStanderState.BANKING); // switch to banking to get our supplies
+        if (!processor.hasRequiredItems()) {
+            log.info("Missing required items - going back to banking");
+            changeState(AutoBankStanderState.BANKING); // go back to banking to get more items
+            return;
+        }
+        else{
+            changeState(AutoBankStanderState.PROCESSING); // go back to banking to get more items
+        }
     }
 
     private void handleBanking() {

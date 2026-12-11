@@ -27,6 +27,7 @@ public class GolemCraftingScript extends StateMachineScript<GolemCraftingScript.
     private static final int STATION_1 = 1;
     private static final int STATION_2 = 2;
     private static final int SUNSTONE_PER_GOLEM = 5;
+    private static final int CORE_BATCH_SIZE = 5;
     private static final int SHAPE_RETRY_TICKS = 24;
     private static final int ITEM_ACTION_RETRY_TICKS = 4;
     private static final int STATION_RESPAWN_DELAY_TICKS = 10;
@@ -84,17 +85,22 @@ public class GolemCraftingScript extends StateMachineScript<GolemCraftingScript.
 
     private int activeStation;
     private int pendingStation;
+    private int stationToStart;
+    private GolemCraftingObservation.Side stationStartSide;
     private GolemCraftingObservation.Side pendingSide;
     private int pendingSideProgress;
     private int pendingProgressTick;
     private int lastIssuedActionTick = -1;
     private int itemActionStartTick = -1;
     private int expectedSunstoneCount;
+    private int expectedCoreCount;
+    private int coreBatchTarget;
     private int expectedCompletionCount;
     private int insertRetries;
     private final int[] stationCooldownUntilTick = {-1, -1};
     private boolean coreActionPending;
     private boolean miningActionPending;
+    private boolean monolithInteractionStarted;
     private boolean startActionPending;
     private boolean insertActionPending;
     private boolean bulkMiningComplete;
@@ -126,8 +132,8 @@ public class GolemCraftingScript extends StateMachineScript<GolemCraftingScript.
                         .because("Initial inventory is full or the reserved sunstone stock is ready")
                         .goTo(State.PREPARE_CORES),
                 Transition.<State>from(State.PREPARE_CORES)
-                        .when(() -> !Rs2Player.isAnimating()&&Rs2Inventory.hasItem(ItemID.SUNSTONE_CORE), "hasSunstoneCore()")
-                        .because("Sunstone core is ready")
+                        .when(() -> !Rs2Player.isAnimating() && hasPreparedCoreBatch(), "hasPreparedCoreBatch()")
+                        .because("The planned core batch is prepared")
                         .goTo(State.SELECT_STATION),
                 Transition.<State>from(State.SELECT_STATION)
                         .when(this::hasActiveGolem, "hasActiveGolem()")
@@ -210,6 +216,12 @@ public class GolemCraftingScript extends StateMachineScript<GolemCraftingScript.
         }
         if (from == State.MINE_SUNSTONE && to == State.PREPARE_CORES) {
             bulkMiningComplete = true;
+            miningActionPending = false;
+            monolithInteractionStarted = false;
+            int existingCores = Rs2Inventory.count(ItemID.SUNSTONE_CORE);
+            coreBatchTarget = existingCores > 0
+                    ? existingCores
+                    : Math.min(CORE_BATCH_SIZE, Rs2Inventory.count(ItemID.SUNSTONE));
         }
         if (from == State.VALIDATE_SETUP && to == State.SELECT_STATION) {
             // Resuming an in-progress golem should use the current stock before making another mining trip.
@@ -220,9 +232,18 @@ public class GolemCraftingScript extends StateMachineScript<GolemCraftingScript.
         }
         if (to == State.SELECT_STATION) {
             startActionPending = false;
+            stationToStart = 0;
+            stationStartSide = null;
         }
         if (to == State.MINE_SUNSTONE) {
             coreActionPending = false;
+            if (!hasMaterialsForOneGolem()) {
+                // Keep using the current full mining batch across golems. Mine
+                // another full batch only after the remaining stock cannot make one.
+                bulkMiningComplete = false;
+            }
+            miningActionPending = false;
+            monolithInteractionStarted = false;
         }
         if (to == State.OBSERVE) {
             resumeRequested = false;
@@ -258,7 +279,6 @@ public class GolemCraftingScript extends StateMachineScript<GolemCraftingScript.
     }
 
     private void mineSunstoneBatch() {
-        if (Rs2Player.isInteracting()||Rs2Player.isAnimating()) return;
         boolean hasMaterials = hasMaterialsForOneGolem();
         if (bulkMiningComplete && hasMaterials) {
             Microbot.status = "Golem Crafting: sunstone batch ready";
@@ -267,26 +287,46 @@ public class GolemCraftingScript extends StateMachineScript<GolemCraftingScript.
         boolean useMonolith = config != null && config.useSunstoneMonolith();
         if (isInventoryFull()) {
             miningActionPending = false;
+            monolithInteractionStarted = false;
             Microbot.status = hasMaterials
                     ? "Golem Crafting: full sunstone batch ready"
                     : "Golem Crafting: inventory full; make room to mine sunstone";
             return;
         }
+
+        if (miningActionPending && useMonolith) {
+            if (Rs2Player.isMoving()) {
+                Microbot.status = "Golem Crafting: running to sunstone monolith";
+                return;
+            }
+            if (Rs2Player.isInteracting() || Rs2Player.isAnimating()) {
+                monolithInteractionStarted = true;
+                Microbot.status = "Golem Crafting: mining at sunstone monolith";
+                return;
+            }
+            if (!monolithInteractionStarted
+                    && currentTick() - itemActionStartTick < ITEM_ACTION_RETRY_TICKS) {
+                Microbot.status = "Golem Crafting: waiting to reach sunstone monolith";
+                return;
+            }
+            // The one-shot click has either completed or failed to start after
+            // the player reached the monolith. Allow a later retry, never a
+            // repeated click while the player is still running there.
+            miningActionPending = false;
+            monolithInteractionStarted = false;
+            return;
+        }
+
+        if (Rs2Player.isInteracting() || Rs2Player.isAnimating()) {
+            return;
+        }
+
         if (!hasPickaxe()) {
             Microbot.status = "Golem Crafting: bring or equip a pickaxe to mine sunstone";
             return;
         }
 
         if (miningActionPending) {
-            if (useMonolith) {
-                if (Rs2Player.isInteracting()) {
-                    Microbot.status = "Golem Crafting: mining at sunstone monolith";
-                    return;
-                }
-                miningActionPending = false;
-                Microbot.status = "Golem Crafting: monolith interaction ended";
-                return;
-            }
             if (Rs2Inventory.count(ItemID.SUNSTONE) > expectedSunstoneCount) {
                 miningActionPending = false;
                 return;
@@ -329,6 +369,7 @@ public class GolemCraftingScript extends StateMachineScript<GolemCraftingScript.
         }
         if (object.click("Mine")) {
             miningActionPending = true;
+            monolithInteractionStarted = false;
             expectedSunstoneCount = Rs2Inventory.count(ItemID.SUNSTONE);
             itemActionStartTick = currentTick();
             lastIssuedActionTick = currentTick();
@@ -337,8 +378,9 @@ public class GolemCraftingScript extends StateMachineScript<GolemCraftingScript.
     }
 
     private void prepareCore() {
-        if (Rs2Inventory.hasItem(ItemID.SUNSTONE_CORE)) {
-            Microbot.status = "Golem Crafting: core ready";
+        int coreCount = Rs2Inventory.count(ItemID.SUNSTONE_CORE);
+        if (coreCount >= coreBatchTarget) {
+            Microbot.status = "Golem Crafting: core batch ready (" + coreCount + ")";
             return;
         }
         if (!Rs2Inventory.hasItem(ItemID.SUNSTONE) || !hasChisel()) {
@@ -346,7 +388,7 @@ public class GolemCraftingScript extends StateMachineScript<GolemCraftingScript.
             return;
         }
         if (coreActionPending) {
-            if (Rs2Inventory.hasItem(ItemID.SUNSTONE_CORE)
+            if (coreCount > expectedCoreCount
                     || Rs2Inventory.count(ItemID.SUNSTONE) < expectedSunstoneCount) {
                 coreActionPending = false;
                 return;
@@ -357,25 +399,32 @@ public class GolemCraftingScript extends StateMachineScript<GolemCraftingScript.
             }
             coreActionPending = false;
         }
+        if (coreCount >= coreBatchTarget) {
+            return;
+        }
         if (!canIssueActionThisTick()) {
             return;
         }
 
         expectedSunstoneCount = Rs2Inventory.count(ItemID.SUNSTONE);
+        expectedCoreCount = coreCount;
+        for (int i = 0; i < 5-coreCount; i++) {
         if (Rs2Inventory.combine(ItemID.CHISEL, ItemID.SUNSTONE)
                 || Rs2Inventory.combine(ItemID.JEWELLERS_CHISEL, ItemID.SUNSTONE)) {
             coreActionPending = true;
             itemActionStartTick = currentTick();
             lastIssuedActionTick = currentTick();
-            Microbot.status = "Golem Crafting: making sunstone core";
+            Microbot.status = "Golem Crafting: preparing core " + (coreCount + 1) + "/" + coreBatchTarget;
+        }
         }
     }
 
     private void selectOrStartStation() {
-//        if (Rs2Player.isMoving()) return;
         int active = findActiveStation();
         if (active != 0) {
             activeStation = active;
+            stationToStart = 0;
+            stationStartSide = null;
             startActionPending = false;
             Microbot.status = "Golem Crafting: working at station " + active;
             return;
@@ -386,48 +435,62 @@ public class GolemCraftingScript extends StateMachineScript<GolemCraftingScript.
             Microbot.status = "Golem Crafting: waiting for 4 sunstones and a core";
             return;
         }
+
+        // Keep the first available station selected while walking. Re-querying the
+        // station priority each tick can switch back to a station whose cooldown
+        // expired after movement to the other station had already started.
+        if (stationToStart == 0) {
+            for (int station = STATION_1; station <= STATION_2; station++) {
+                if (stationProgress(station) != 0
+                        || currentTick() < stationCooldownUntilTick[station - 1]) {
+                    continue;
+                }
+                GolemCraftingObservation.Side startSide = chooseInitialSide(station);
+                if (startSide == null) {
+                    continue;
+                }
+                stationToStart = station;
+                stationStartSide = startSide;
+                break;
+            }
+        }
+
+        if (stationToStart == 0 || stationStartSide == null) {
+            Microbot.status = "Golem Crafting: waiting for an available plinth";
+            return;
+        }
+
         if (startActionPending && currentTick() - itemActionStartTick < ITEM_ACTION_RETRY_TICKS) {
             Microbot.status = "Golem Crafting: starting golem";
             return;
         }
         startActionPending = false;
 
-        for (int station = STATION_1; station <= STATION_2; station++) {
-            if (stationProgress(station) != 0
-                    || currentTick() < stationCooldownUntilTick[station - 1]) {
-                continue;
-            }
-            GolemCraftingObservation.Side startSide = chooseInitialSide(station);
-            if (startSide == null) {
-                Microbot.status = "Golem Crafting: unable to choose a starting side";
-                return;
-            }
-            WorldPoint startTile = sideTile(station, startSide);
-            WalkerState walkState = walkToCraftingTile(startTile);
-            if (walkState != WalkerState.ARRIVED) {
-                Microbot.status = "Golem Crafting: walking to " + startSide.name().toLowerCase()
-                        + " side to start station " + station;
-                return;
-            }
-            if (!canIssueActionThisTick()) {
-                return;
-            }
-            Rs2TileObjectModel plinth = findStationObject(station, "Start-golem");
-            if (plinth != null && plinth.click("Start-golem")) {
-                activeStation = station;
-                pendingStation = station;
-                pendingSide = startSide;
-                pendingSideProgress = sideProgress(station, startSide);
-                pendingProgressTick = currentTick();
-                startActionPending = true;
-                itemActionStartTick = currentTick();
-                lastIssuedActionTick = currentTick();
-                Microbot.status = "Golem Crafting: started shaping " + startSide.name().toLowerCase()
-                        + " side at station " + station;
-                return;
-            }
+        int station = stationToStart;
+        GolemCraftingObservation.Side startSide = stationStartSide;
+        WorldPoint startTile = sideTile(station, startSide);
+        WalkerState walkState = walkToCraftingTile(startTile);
+        if (walkState != WalkerState.ARRIVED) {
+            Microbot.status = "Golem Crafting: walking to " + startSide.name().toLowerCase()
+                    + " side to start station " + station;
+            return;
         }
-        Microbot.status = "Golem Crafting: waiting for an available plinth";
+        if (!canIssueActionThisTick()) {
+            return;
+        }
+        Rs2TileObjectModel plinth = findStationObject(station, "Start-golem");
+        if (plinth != null && plinth.click("Start-golem")) {
+            activeStation = station;
+            pendingStation = station;
+            pendingSide = startSide;
+            pendingSideProgress = sideProgress(station, startSide);
+            pendingProgressTick = currentTick();
+            startActionPending = true;
+            itemActionStartTick = currentTick();
+            lastIssuedActionTick = currentTick();
+            Microbot.status = "Golem Crafting: started shaping " + startSide.name().toLowerCase()
+                    + " side at station " + station;
+        }
     }
 
     private void shapeNextSide() {
@@ -619,6 +682,11 @@ public class GolemCraftingScript extends StateMachineScript<GolemCraftingScript.
         int sunstone = Rs2Inventory.count(ItemID.SUNSTONE);
         int cores = Rs2Inventory.count(ItemID.SUNSTONE_CORE);
         return (sunstone >= 4 && cores >= 1) || sunstone >= SUNSTONE_PER_GOLEM;
+    }
+
+    private boolean hasPreparedCoreBatch() {
+        int cores = Rs2Inventory.count(ItemID.SUNSTONE_CORE);
+        return coreBatchTarget > 0 && cores >= coreBatchTarget;
     }
 
     private boolean isInventoryFull() {
