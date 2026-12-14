@@ -154,7 +154,7 @@ public class AutoFishingScript extends Script {
         if (selectedFish == Fish.SACRED_EEL && Rs2Inventory.hasItem("Knife") && Rs2Inventory.hasItem("Sacred eel")) {
             Rs2Inventory.useItemOnObject(ItemID.KNIFE, ItemID.SNAKEBOSS_EEL);
         } else if (selectedFish == Fish.INFERNAL_EEL && Rs2Inventory.hasItem("Hammer") && Rs2Inventory.hasItem("Infernal eel")) {
-            Rs2Inventory.useItemOnObject(ItemID.HAMMER, ItemID.INFERNAL_EEL);
+            Rs2Inventory.combine(2347,21293);
         }
     }
 
@@ -184,8 +184,12 @@ public class AutoFishingScript extends Script {
 
         if (fishToCook != null) {
             doneCutting = false;
-            Rs2Inventory.combine("knife",fishToCook);
-
+            if (fishToCook.equalsIgnoreCase("infernal eel")){
+                Rs2Inventory.combine(2347,21293);
+            }
+            else {
+                Rs2Inventory.combine("knife", fishToCook);
+            }
                 sleepUntil(() -> !Rs2Inventory.contains(fishToCook), 60000);
 
         }

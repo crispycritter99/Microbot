@@ -168,15 +168,17 @@ public class Rs2Inventory {
         }
 
         // Select the primary item
-        if (!use(primaryItem)) return false;
-        sleep(100, 175);
-
-        // Get a secondary item that isn't the same as the primary
         Rs2ItemModel secondaryItem = get(item -> item.getId() == secondary.getId() && item.getSlot() != primaryItem.getSlot());
         if (secondaryItem == null) {
             Microbot.log("No valid secondary item found to combine with.");
             return false;
         }
+        if (!use(primaryItem)) return false;
+        sleep(100, 175);
+
+        // Get a secondary item that isn't the same as the primary
+
+
 
         // Interact with the secondary item
         return use(secondaryItem);
