@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import javax.inject.Inject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,7 +13,6 @@ import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.ObjectComposition;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.NpcID;
-import net.runelite.api.gameval.ObjectID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.api.npc.models.Rs2NpcModel;
@@ -20,6 +20,7 @@ import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectM
 import net.runelite.client.plugins.microbot.statemachine.StateMachineScript;
 import net.runelite.client.plugins.microbot.statemachine.Transition;
 import net.runelite.client.plugins.microbot.util.dialogues.Rs2Dialogue;
+import net.runelite.client.plugins.microbot.util.Global;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.keyboard.Rs2Keyboard;
 import net.runelite.client.plugins.microbot.util.poh.PohPresence;
@@ -29,19 +30,8 @@ public class PohConstructionScript extends StateMachineScript<PohConstructionScr
     private static final Logger log = LoggerFactory.getLogger(PohConstructionScript.class);
     enum State { ROUTE, BUILD, REMOVE, FETCH, DELIVERY, STOPPED }
 
-    private static final int[] BENCH_SPOTS = {
-            ObjectID.POH_SUPERIOR_GARDEN_HOTSPOT_SEATING_A_LEFT,
-            ObjectID.POH_SUPERIOR_GARDEN_HOTSPOT_SEATING_A_RIGHT,
-            ObjectID.POH_SUPERIOR_GARDEN_HOTSPOT_SEATING_B_LEFT,
-            ObjectID.POH_SUPERIOR_GARDEN_HOTSPOT_SEATING_B_RIGHT
-    };
-    private static final int[] BENCHES = {
-            ObjectID.POH_GARDEN_BENCH_GNOME_LEFT, ObjectID.POH_GARDEN_BENCH_GNOME_RIGHT,
-            ObjectID.POH_INVISIBLE_GARDEN_BENCH_GNOME_LEFT, ObjectID.POH_INVISIBLE_GARDEN_BENCH_GNOME_RIGHT
-    };
-    private static final long ACTION_TIMEOUT_MS = 15_000;
-    private static final long DELIVERY_TIMEOUT_MS = 45_000;
-    private static final long INPUT_GAP_MS = 1_500;
+    private static final int ACTION_TIMEOUT_MS = 10_000;
+    private static final int DELIVERY_TIMEOUT_MS = 45_000;
 
     @Inject
     private PohConstructionConfig config;
@@ -51,8 +41,6 @@ public class PohConstructionScript extends StateMachineScript<PohConstructionScr
     private State next = State.ROUTE;
     private int phase;
     private int previousPlanks;
-    private long startedAt;
-    private long lastInput;
     private String stopReason;
 
     public boolean run() {
@@ -60,8 +48,6 @@ public class PohConstructionScript extends StateMachineScript<PohConstructionScr
         load = config.load().amount;
         next = State.ROUTE;
         phase = 0;
-        startedAt = 0;
-        lastInput = 0;
         stopReason = null;
         mainScheduledFuture = scheduledExecutorService.scheduleWithFixedDelay(() -> {
             try {
@@ -70,7 +56,7 @@ public class PohConstructionScript extends StateMachineScript<PohConstructionScr
                 log.error("Construction script failed", e);
                 stop("Unexpected error; check the client log.");
             }
-        }, 0, 600, TimeUnit.MILLISECONDS);
+        }, 0, 150, TimeUnit.MILLISECONDS);
         return true;
     }
 
@@ -126,34 +112,32 @@ public class PohConstructionScript extends StateMachineScript<PohConstructionScr
     }
 
     private int plankId() {
-        return method == PohConstructionConfig.Method.MYTHICAL_CAPE ? ItemID.PLANK_TEAK : ItemID.PLANK_MAHOGANY;
+        return method.plankId;
     }
 
     private int cost() {
-        return method == PohConstructionConfig.Method.MYTHICAL_CAPE ? 3 : 6;
+        return method.planksPerBuild;
     }
 
-    private boolean capeMethod() {
-        return method == PohConstructionConfig.Method.MYTHICAL_CAPE;
+    private boolean requiresItem() {
+        return method.requiresItem();
     }
 
     private int planks() {
         return Rs2Inventory.count(plankId());
     }
 
-    private boolean hasCape() {
-        return Rs2Inventory.contains(ItemID.MYTHICAL_CAPE);
+    private boolean hasRequiredItem() {
+        return !requiresItem() || Rs2Inventory.contains(method.requiredItemId);
     }
 
     private Rs2TileObjectModel built() {
-        int[] ids = capeMethod() ? new int[]{ObjectID.POH_MOUNTED_MYTHICALCAPE} : BENCHES;
-        return Microbot.getRs2TileObjectCache().query().withIds(ids)
+        return Microbot.getRs2TileObjectCache().query().withIds(method.builtIds)
                 .where(object -> hasAction(object, "Remove")).nearest(8);
     }
 
     private Rs2TileObjectModel spot() {
-        int[] ids = capeMethod() ? new int[]{ObjectID.POH_HALL2_4} : BENCH_SPOTS;
-        return Microbot.getRs2TileObjectCache().query().withIds(ids)
+        return Microbot.getRs2TileObjectCache().query().withIds(method.spotIds)
                 .where(object -> hasAction(object, "Build")).nearest(8);
     }
 
@@ -180,15 +164,15 @@ public class PohConstructionScript extends StateMachineScript<PohConstructionScr
         }
         // Always remove existing furniture before requesting any more planks.
         if (built() != null) {
-            if (capeMethod() && Rs2Inventory.emptySlotCount() < 1) {
-                stop("No free slot for the mythical cape. Free a slot before removing it.");
+            if (requiresItem() && Rs2Inventory.emptySlotCount() < 1) {
+                stop("No free slot for the item returned by " + method.furnitureName + ".");
                 return;
             }
             begin(State.REMOVE);
             return;
         }
-        if (capeMethod() && !hasCape()) {
-            stop("Mythical cape is missing from inventory and no mounted cape was found nearby.");
+        if (!hasRequiredItem()) {
+            stop("Required item is missing and no matching furniture was found nearby.");
             return;
         }
         if (!Rs2Inventory.contains(ItemID.HAMMER) || !Rs2Inventory.contains("Saw", true)
@@ -211,8 +195,6 @@ public class PohConstructionScript extends StateMachineScript<PohConstructionScr
 
     private void begin(State state) {
         phase = 0;
-        startedAt = System.currentTimeMillis();
-        lastInput = 0;
         previousPlanks = planks();
         next = state;
     }
@@ -228,17 +210,14 @@ public class PohConstructionScript extends StateMachineScript<PohConstructionScr
         log.warn("POH Construction stopped: {}", reason);
     }
 
-    private boolean ready(long timeout) {
-        long now = System.currentTimeMillis();
-        if (now - startedAt > timeout) {
-            stop("Timed out in phase " + phase + ". Check the game interface before restarting.");
-            return false;
+    private boolean await(BooleanSupplier condition, int timeout, String description) {
+        if (Global.sleepUntil(condition, timeout)) {
+            return true;
         }
-        return now - lastInput >= INPUT_GAP_MS;
-    }
-
-    private void inputSent() {
-        lastInput = System.currentTimeMillis();
+        if (!Thread.currentThread().isInterrupted()) {
+            stop("Wait ended before " + description + ". Check the game before restarting.");
+        }
+        return false;
     }
 
     private boolean menuVisible() {
@@ -248,7 +227,7 @@ public class PohConstructionScript extends StateMachineScript<PohConstructionScr
     }
 
     private boolean selectFurniture() {
-        String label = capeMethod() ? "Mythical cape" : "Gnome bench";
+        String label = method.furnitureName;
         int[] roots = {InterfaceID.POH_FURNITURE_CREATION << 16,
                 InterfaceID.POH_FURNITURE_CREATION_MENU << 16,
                 (InterfaceID.POH_TROPHY_MENU << 16) | 1};
@@ -275,48 +254,96 @@ public class PohConstructionScript extends StateMachineScript<PohConstructionScr
             finish();
             return;
         }
-        if (!ready(ACTION_TIMEOUT_MS)) {
-            return;
-        }
         if (phase == 0) {
-            if (capeMethod() && !hasCape()) {
-                stop("Cape disappeared before building.");
+            if (!hasRequiredItem()) {
+                stop("Required item disappeared before building.");
                 return;
             }
             Rs2TileObjectModel target = spot();
-            if (target != null && target.click("Build")) {
-                phase = 1;
-                inputSent();
+            if (target == null || !target.click("Build")) {
+                stop("Could not click the build space.");
+                return;
             }
-        } else if (phase == 1 && menuVisible() && selectFurniture()) {
+            phase = 1;
+            if (!await(() -> menuVisible() || built() != null, ACTION_TIMEOUT_MS, "the build menu appeared")) {
+                return;
+            }
+        }
+        if (built() != null) {
+            finish();
+        } else if (phase == 1) {
+            if (!selectFurniture()) {
+                stop("Could not identify the requested furniture in the build menu.");
+                return;
+            }
             phase = 2;
-            inputSent();
+            if (await(() -> built() != null, ACTION_TIMEOUT_MS, "the furniture was built")) {
+                finish();
+            }
         }
     }
 
     private void remove() {
         Microbot.status = "POH Construction: removing";
-        if (built() == null && (!capeMethod() || hasCape())) {
+        if (removalComplete()) {
             finish();
             return;
         }
-        if (!ready(ACTION_TIMEOUT_MS)) {
-            return;
-        }
         if (phase == 0) {
-            if (capeMethod() && Rs2Inventory.emptySlotCount() < 1) {
-                stop("No free slot for the mythical cape.");
+            if (requiresItem() && Rs2Inventory.emptySlotCount() < 1) {
+                stop("No free slot for the returned item.");
                 return;
             }
             Rs2TileObjectModel target = built();
-            if (target != null && target.click("Remove")) {
-                phase = 1;
-                inputSent();
+            if (target == null || !target.click("Remove")) {
+                stop("Could not click the furniture to remove it.");
+                return;
             }
-        } else if (phase == 1 && Rs2Dialogue.hasQuestion("remove") && Rs2Dialogue.clickOption("Yes", true)) {
-            phase = 2;
-            inputSent();
+            phase = 1;
+            if (!await(() -> Rs2Dialogue.hasQuestion("remove") || removalComplete(),
+                    ACTION_TIMEOUT_MS, "the removal prompt or furniture removal")) {
+                return;
+            }
         }
+        if (removalComplete()) {
+            finish();
+        } else if (phase == 1 && Rs2Dialogue.hasQuestion("remove")) {
+            if (!Rs2Dialogue.clickOption("Yes", true)) {
+                stop("Could not confirm furniture removal.");
+                return;
+            }
+            phase = 2;
+            if (await(this::removalComplete, ACTION_TIMEOUT_MS, "the furniture was removed and any item returned")) {
+                finish();
+            }
+        }
+    }
+
+    private boolean removalComplete() {
+        return built() == null && hasRequiredItem();
+    }
+
+    private String dialogueSignature() {
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            StringBuilder signature = new StringBuilder();
+            for (Widget option : Rs2Dialogue.getDialogueOptions()) {
+                signature.append(option.getText()).append('|');
+            }
+            return signature.toString();
+        }).orElse("") + "|" + Rs2Dialogue.getDialogueText()
+                + "|" + Rs2Widget.getChildWidgetText(162, 43)
+                + "|" + Rs2Dialogue.hasCombinationDialogue() + "|" + Rs2Dialogue.hasContinue();
+    }
+
+    private boolean awaitDialogueChange(String before) {
+        return await(() -> planks() > previousPlanks || !before.equals(dialogueSignature()),
+                ACTION_TIMEOUT_MS, "the servant dialogue changed");
+    }
+
+    private boolean quantityPrompt() {
+        String prompt = Rs2Widget.getChildWidgetText(162, 43);
+        String normalized = prompt == null ? "" : prompt.toLowerCase(Locale.ROOT);
+        return normalized.contains("how many") || normalized.contains("enter amount");
     }
 
     private void fetch() {
@@ -325,23 +352,44 @@ public class PohConstructionScript extends StateMachineScript<PohConstructionScr
             finish();
             return;
         }
-        // Never send a request while the cape is mounted or without enough space.
-        if (built() != null || (capeMethod() && !hasCape()) || Rs2Inventory.emptySlotCount() < load) {
+        if (phase == 1 && !await(() -> Rs2Dialogue.hasSelectAnOption() || Rs2Dialogue.hasCombinationDialogue()
+                || Rs2Dialogue.hasContinue() || planks() > previousPlanks,
+                ACTION_TIMEOUT_MS, "the next servant dialogue appeared")) {
+            return;
+        }
+        if (planks() > previousPlanks) {
+            finish();
+            return;
+        }
+        // Never request planks while the required item is mounted or without enough space.
+        if (built() != null || !hasRequiredItem() || Rs2Inventory.emptySlotCount() < load) {
             stop("Refill cancelled because furniture or inventory changed.");
             return;
         }
-        if (!ready(ACTION_TIMEOUT_MS)) {
-            return;
-        }
-        String wood = capeMethod() ? "teak" : "mahogany";
+        String wood = method.plankName.toLowerCase(Locale.ROOT).replace(" plank", "");
         if (phase == 0) {
             Rs2NpcModel servant = Microbot.getRs2NpcCache().query().withIds(
                     NpcID.POH_SERVANT_MAITRE_D_MAN, NpcID.POH_SERVANT_DEMON,
                     NpcID.POH_SERVANT_MULTI_MAITRE_D_MAN, NpcID.POH_SERVANT_MULTI_DEMON).nearest(15);
-            if (servant != null && servant.click("Fetch-from-bank")) {
-                phase = 1;
-                inputSent();
+            if (servant == null || !servant.click("Fetch-from-bank")) {
+                stop("Could not reach the servant's fetch option.");
+                return;
             }
+            phase = 1;
+            if (!await(() -> Rs2Dialogue.hasSelectAnOption() || Rs2Dialogue.hasCombinationDialogue()
+                    || Rs2Dialogue.hasContinue() || planks() > previousPlanks,
+                    ACTION_TIMEOUT_MS, "the servant dialogue opened")) {
+                return;
+            }
+        }
+        if (planks() > previousPlanks) {
+            finish();
+            return;
+        }
+        if (phase == 1 && Rs2Dialogue.hasContinue()) {
+            String before = dialogueSignature();
+            Rs2Dialogue.clickContinue();
+            awaitDialogueChange(before);
             return;
         }
         if (phase == 1 && Rs2Dialogue.hasSelectAnOption()) {
@@ -354,39 +402,44 @@ public class PohConstructionScript extends StateMachineScript<PohConstructionScr
                         && text.contains("fetch")) {
                     if (Rs2Dialogue.clickOption(text, false)) {
                         next = State.DELIVERY;
-                        inputSent();
                     }
                     return;
                 }
                 otherPlankOrder |= numberedOrder;
             }
-            if (!otherPlankOrder && Rs2Dialogue.hasDialogueOption(wood + " plank")) {
-                if (Rs2Dialogue.clickOption(wood + " plank")) {
+            String before = dialogueSignature();
+            if (!otherPlankOrder && Rs2Dialogue.hasDialogueOption(method.plankName)) {
+                if (Rs2Dialogue.clickOption(method.plankName)) {
                     phase = 2;
-                    inputSent();
+                    await(() -> quantityPrompt() || planks() > previousPlanks,
+                            ACTION_TIMEOUT_MS, "the plank quantity prompt appeared");
                 }
             } else if (Rs2Dialogue.hasDialogueOption("Planks", true)) {
                 if (Rs2Dialogue.clickOption("Planks", true)) {
-                    inputSent();
+                    awaitDialogueChange(before);
                 }
             } else if (Rs2Dialogue.hasDialogueOption("Something else", false)) {
                 if (Rs2Dialogue.clickOption("Something else", false)) {
-                    inputSent();
+                    awaitDialogueChange(before);
                 }
+            } else {
+                stop("Unrecognized servant options. Set the desired fetch order manually.");
             }
         } else if (phase == 1 && Rs2Dialogue.hasCombinationDialogue()) {
-            if (Rs2Dialogue.clickCombinationOption(wood + " plank")) {
+            if (Rs2Dialogue.clickCombinationOption(method.plankName)) {
                 phase = 2;
-                inputSent();
+                await(() -> quantityPrompt() || planks() > previousPlanks,
+                        ACTION_TIMEOUT_MS, "the plank quantity prompt appeared");
+            } else {
+                stop("Could not find the requested planks in the servant dialogue.");
             }
         } else if (phase == 2) {
-            String prompt = Rs2Widget.getChildWidgetText(162, 43);
-            String normalized = prompt == null ? "" : prompt.toLowerCase(Locale.ROOT);
-            if (normalized.contains("how many") || normalized.contains("enter amount")) {
+            if (quantityPrompt()) {
                 Rs2Keyboard.typeString(Integer.toString(load));
                 Rs2Keyboard.enter();
                 next = State.DELIVERY;
-                inputSent();
+            } else {
+                stop("Could not identify the plank quantity prompt.");
             }
         }
     }
@@ -397,9 +450,17 @@ public class PohConstructionScript extends StateMachineScript<PohConstructionScr
             finish();
             return;
         }
-        if (ready(DELIVERY_TIMEOUT_MS) && Rs2Dialogue.hasQuestion("pay")
-                && Rs2Dialogue.clickOption("Yes", true)) {
-            inputSent();
+        if (!await(() -> planks() > previousPlanks || Rs2Dialogue.hasQuestion("pay"),
+                DELIVERY_TIMEOUT_MS, "the servant delivered the planks or requested payment")) {
+            return;
+        }
+        if (planks() > previousPlanks) {
+            finish();
+        } else if (Rs2Dialogue.clickOption("Yes", true)) {
+            await(() -> planks() > previousPlanks || !Rs2Dialogue.hasQuestion("pay"),
+                    ACTION_TIMEOUT_MS, "the payment prompt closed");
+        } else {
+            stop("Could not confirm the servant payment.");
         }
     }
 }

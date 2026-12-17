@@ -11,7 +11,7 @@ import net.runelite.client.plugins.microbot.PluginConstants;
         name = "POH Construction",
         description = "Build and remove mythical capes or gnome benches with servant refills",
         tags = {"construction", "poh", "gnome", "mythical cape"},
-        version = "1.0.0",
+        version = "1.2.0",
         minClientVersion = "1.9.8",
         enabledByDefault = PluginConstants.DEFAULT_ENABLED,
         isExternal = PluginConstants.IS_EXTERNAL
